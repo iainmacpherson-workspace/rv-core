@@ -223,7 +223,7 @@ func TestFeedback(t *testing.T) {
 		`reverted 5 -d +D "not needed"`,
 		`edited 7 -F +X`,
 		`comment 9-10 "H/I/" "Why?"`,
-		`open 9`,
+		`open 9 -h +H`,
 	)
 	if _, counts, _ := s.r.Feedback(); counts != (review.Counts{Comments: 1, Reverted: 1, Edited: 1, Accepted: 1}) {
 		t.Errorf("got %+v", counts)
@@ -231,6 +231,38 @@ func TestFeedback(t *testing.T) {
 
 	s.r.Received()
 	s.wantFeedback(`open 9`)
+}
+
+// TestCommentNextToAChange checks that the agent gets the old text that a
+// comment can be about.
+func TestCommentNextToAChange(t *testing.T) {
+	tests := []struct {
+		name, before, after string
+		line                int // of the comment, counted from 0
+		want                []string
+	}{
+		{"below deleted lines", "a\nb\nc\nd\n", "a\nd\n", 1, []string{`comment 2 "d/" "Why?"`, `open 1 -b -c`}},
+		{"above deleted lines", "a\nb\nc\nd\n", "a\nd\n", 0, []string{`comment 1 "a/" "Why?"`, `open 1 -b -c`}},
+		{"at the start", "a\nb\n", "b\n", 0, []string{`comment 1 "b/" "Why?"`, `open 0 -a`}},
+		{"at the end", "a\nb\n", "a\n", 0, []string{`comment 1 "a/" "Why?"`, `open 1 -b`}},
+		{"a replaced line", "a\nb\nc\n", "a\nB\nc\n", 1, []string{`comment 2 "B/" "Why?"`, `open 2 -b +B`}},
+		{"an added line", "a\nc\n", "a\nb\nc\n", 1, []string{`comment 2 "b/" "Why?"`, `open 2`}},
+		{"away from the change", "a\nb\nc\nd\n", "a\nc\nd\n", 2, []string{`open 1`, `comment 3 "d/" "Why?"`}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := edited(t, tt.before, tt.after)
+			if err := s.r.Comment(path, nil, tt.line, tt.line+1, "Why?"); err != nil {
+				t.Fatal(err)
+			}
+			s.wantFeedback(tt.want...)
+		})
+	}
+
+	s := edited(t, "a\nb\nc\n", "a\nc\n")
+	s.r.Comment(path, nil, 1, 2, "Why?")
+	s.accept("b")
+	s.wantFeedback(`comment 2 "c/" "Why?"`, `accepted 1 -b`)
 }
 
 // TestFeedbackAfterMoreEdits checks decisions on lines that the user edits
@@ -382,28 +414,6 @@ func TestComments(t *testing.T) {
 	want(review.Comment{Start: 2, End: 4, Text: "two, changed"})
 	s.agentWrites("x\nnew\na\nB\nC\nd\n")
 	want(review.Comment{Start: 3, End: 5, Text: "two, changed"})
-}
-
-// TestCommentOnADeletion checks that the agent gets the lines that it deleted.
-func TestCommentOnADeletion(t *testing.T) {
-	s := edited(t, "a\nb\nc\nd\n", "a\nd\n")
-	if s.r.Comment(path, nil, 2, 2, "x") == nil {
-		t.Error("a comment without a deletion is no error")
-	}
-	if err := s.r.Comment(path, nil, 1, 1, "Why?"); err != nil {
-		t.Fatal(err)
-	}
-	s.wantFeedback(`comment 1 -b -c "Why?"`, `open 1`)
-	s.save("new\na\nd\n")
-	s.wantFeedback(`comment 2 -b -c "Why?"`, `open 2`)
-
-	s.revert("b", "") // the comment is then on the lines that are back
-	s.wantFeedback(`comment 3-4 "b/c/" "Why?"`, `reverted 3-4 -b -c`)
-	s.save("new\na\nd\n")
-	s.wantFeedback(`comment 2 -b -c "Why?"`, `open 2`)
-
-	s.accept("b")
-	s.wantFeedback(`comment 2 -b -c "Why?"`, `accepted 2`)
 }
 
 // TestRandomDecisions checks texts with many equal lines, because there is more
