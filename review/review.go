@@ -4,6 +4,7 @@
 package review
 
 import (
+	"cmp"
 	"errors"
 	"maps"
 	"slices"
@@ -56,6 +57,7 @@ type decision struct {
 	Start, End      int      // lines in the file now
 	Old, Agent, Now []string // the text before the agent's change, the agent's text, and the text now
 	Reason          string
+	Accepted        bool // the user accepted the change, so it does not open again
 	Removed         bool // the user deleted a new file, which can be empty
 }
 
@@ -169,8 +171,9 @@ func (r *Review) Stopped(path string, text []byte) {
 //
 // The user's edits are not in the review. If the old text of a change is back,
 // the user reverted it. If the user edited its lines in a different way, the
-// change is not open any more. All other changes stay, and move to their new
-// lines.
+// change is not open any more. If the agent's text is back after that, the
+// change is open again, unless the user accepted it. All other changes stay,
+// and move to their new lines.
 func (r *Review) Saved(path string, text []byte) {
 	f := r.Files[path]
 	if f == nil {
@@ -180,15 +183,24 @@ func (r *Review) Saved(path string, text []byte) {
 	edits := f.userEdits(post)
 	removedNew := f.Created && text == nil
 
+	var open []OpenChange
+	var decisions []*decision
 	for _, d := range f.Decisions {
 		d.Start, d.End = follow(d.Start, d.End, edits, post, d.Old, d.Agent)
 		d.Now = post[d.Start:d.End]
+		d.Removed = d.Removed && text == nil
+		if d.accepted() && !d.Accepted {
+			r.LastID++
+			open = append(open, OpenChange{ID: r.LastID, Start: d.Start, End: d.End, Old: d.Old, New: d.Agent})
+		} else {
+			decisions = append(decisions, d)
+		}
 	}
+	f.Decisions = decisions
 	for _, c := range f.Comments {
 		c.Start, c.End = move(c.Start, c.End, edits)
 		c.Code = post[c.Start:c.End]
 	}
-	var open []OpenChange
 	last := 0 // the end of the previous change
 	for _, c := range f.Changes {
 		start, end := follow(c.Start, c.End, edits, post, c.Old)
@@ -204,7 +216,9 @@ func (r *Review) Saved(path string, text []byte) {
 			Reason: c.Reason, Removed: removedNew,
 		})
 	}
+	slices.SortStableFunc(open, func(a, b OpenChange) int { return cmp.Compare(a.Start, b.Start) })
 	f.Changes, f.Current = open, post
+	f.Reviewing = f.Reviewing || len(open) > 0
 	r.finish(path)
 }
 
@@ -238,7 +252,7 @@ func (r *Review) Accept(id int) (path string, ok bool) {
 	f := r.Files[path]
 	c := f.Changes[i]
 	f.Changes = slices.Delete(f.Changes, i, i+1)
-	f.Decisions = append(f.Decisions, &decision{Start: c.Start, End: c.End, Old: c.Old, Agent: c.New, Now: c.New})
+	f.Decisions = append(f.Decisions, &decision{Start: c.Start, End: c.End, Old: c.Old, Agent: c.New, Now: c.New, Accepted: true})
 	r.finish(path)
 	return path, true
 }
@@ -315,11 +329,12 @@ func (r *Review) find(id int) (path string, i int) {
 	return "", -1
 }
 
-// finish ends the review of a file if it has no open changes.
+// finish ends the review of a file if it has no open changes. Created stays,
+// because a change can open again.
 func (r *Review) finish(path string) {
 	f := r.Files[path]
 	if len(f.Changes) == 0 {
-		f.Reviewing, f.Created = false, false
+		f.Reviewing = false
 	}
 	r.prune(path)
 }
