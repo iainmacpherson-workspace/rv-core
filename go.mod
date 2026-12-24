@@ -1,4 +1,4 @@
-module rv
+module github.com/iainmacpherson-workspace/rv-core
 
 go 1.27.5
 

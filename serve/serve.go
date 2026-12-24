@@ -18,10 +18,10 @@ import (
 	"syscall"
 	"unicode/utf8"
 
-	"rv/hook"
-	"rv/review"
-	"rv/rpc"
-	"rv/state"
+	"github.com/iainmacpherson-workspace/rv-core/hook"
+	"github.com/iainmacpherson-workspace/rv-core/review"
+	"github.com/iainmacpherson-workspace/rv-core/rpc"
+	"github.com/iainmacpherson-workspace/rv-core/state"
 )
 
 type server struct {

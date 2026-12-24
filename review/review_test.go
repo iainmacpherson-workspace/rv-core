@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"rv/review"
+	"github.com/iainmacpherson-workspace/rv-core/review"
 )
 
 // session plays the agent, the user and the disk for one file.

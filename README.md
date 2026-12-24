@@ -6,10 +6,10 @@ The agent edits your files and does not ask first. When the agent stops, your ed
 
 ## Install
 
-1. Build the program into a folder that is in your `PATH`, for example:
+1. Install the program with Go. The folder that Go uses for programs, usually `~/go/bin`, must be in your `PATH`.
 
    ```sh
-   go build -o ~/.local/bin/rv ./cmd/rv
+   go install github.com/iainmacpherson-workspace/rv-core/cmd/rv@latest
    ```
 
 2. Add the settings in [hook/claude/settings.json](hook/claude/settings.json) to `~/.claude/settings.json`.

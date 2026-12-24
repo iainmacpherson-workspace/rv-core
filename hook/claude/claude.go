@@ -8,7 +8,7 @@ import (
 	"os"
 	"slices"
 
-	"rv/hook"
+	"github.com/iainmacpherson-workspace/rv-core/hook"
 )
 
 // wake is the exit code of a Stop hook that starts a new turn.
