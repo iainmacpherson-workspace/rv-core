@@ -1,10 +1,12 @@
 package hook
 
 import (
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,14 +14,11 @@ import (
 	"strings"
 )
 
-// events are the hooks that rv needs.
-var events = []string{
-	"PreToolUse", "Stop", "SessionStart", "UserPromptSubmit", "Interrupt", "StopFailure", "SessionEnd",
-}
+//go:embed settings.json
+var needed []byte
 
 var rvHook = regexp.MustCompile(`rv(\.exe)?"? hook$`)
 
-// settings is the part of the settings of Claude Code that rv needs.
 type settings struct {
 	Permissions struct {
 		Allow []string `json:"allow"`
@@ -33,7 +32,7 @@ type settings struct {
 	} `json:"hooks"`
 }
 
-// Check returns what is missing in the settings of Claude Code for a project.
+// Check returns what is missing in the settings of the agent for a project.
 func Check(project string) ([]string, error) {
 	user := os.Getenv("CLAUDE_CONFIG_DIR")
 	if user == "" {
@@ -43,7 +42,11 @@ func Check(project string) ([]string, error) {
 		}
 		user = filepath.Join(home, ".claude")
 	}
-	missing := slices.Clone(events)
+	var want settings
+	if err := json.Unmarshal(needed, &want); err != nil {
+		return nil, err
+	}
+	missing := slices.Sorted(maps.Keys(want.Hooks))
 	wakes, allowed := false, false
 	for _, file := range []string{
 		filepath.Join(user, "settings.json"),
@@ -81,10 +84,10 @@ func Check(project string) ([]string, error) {
 		problems = append(problems, "These hooks are missing: "+strings.Join(missing, ", ")+".")
 	}
 	if !wakes && !slices.Contains(missing, "Stop") {
-		problems = append(problems, `The Stop hook needs "asyncRewake": true. Without it, you cannot use Claude Code while you review.`)
+		problems = append(problems, `The Stop hook needs "asyncRewake": true. Without this setting, you cannot use the agent during a review.`)
 	}
 	if !allowed {
-		problems = append(problems, "There is no permission rule for the feedback, so Claude Code asks each time.")
+		problems = append(problems, "There is no permission rule for the feedback, so the agent asks each time.")
 	}
 	return problems, nil
 }

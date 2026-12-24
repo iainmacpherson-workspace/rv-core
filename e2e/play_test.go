@@ -1,6 +1,6 @@
-// These tests check the rv program from the outside. They start rv as
-// a program and use real files. They play the two programs around it: the editor,
-// which talks to "rv serve", and Claude Code, which starts "rv hook".
+// These tests check the rv program from the outside. They start rv as a program
+// and use real files. They play the two programs around it: the editor, which
+// talks to "rv serve", and the agent, which starts "rv hook".
 package e2e
 
 import (
@@ -45,13 +45,13 @@ func TestMain(m *testing.M) {
 	}
 }
 
-// A project is a folder with files, and the state folder of its user.
 type project struct {
 	t     *testing.T
 	root  string
 	state string
 }
 
+// newProject returns a project with these files.
 func newProject(t *testing.T, files map[string]string) *project {
 	t.Parallel()
 	p := &project{t, t.TempDir(), t.TempDir()}
@@ -61,8 +61,10 @@ func newProject(t *testing.T, files map[string]string) *project {
 	return p
 }
 
+// path returns the absolute path of a file in the project.
 func (p *project) path(name string) string { return filepath.Join(p.root, name) }
 
+// write writes a file of the project.
 func (p *project) write(name, text string) {
 	p.t.Helper()
 	if err := os.WriteFile(p.path(name), []byte(text), 0o644); err != nil {
@@ -70,6 +72,7 @@ func (p *project) write(name, text string) {
 	}
 }
 
+// wantFile checks the content of a file.
 func (p *project) wantFile(name, want string) {
 	p.t.Helper()
 	if got, err := os.ReadFile(p.path(name)); err != nil || string(got) != want {
@@ -77,7 +80,7 @@ func (p *project) wantFile(name, want string) {
 	}
 }
 
-// command prepares a run of rv. It ends after the test, or if it takes too long.
+// command prepares a run of rv, which must end before the time is over.
 func (p *project) command(arg string) *exec.Cmd {
 	ctx, cancel := context.WithTimeout(context.Background(), patience)
 	p.t.Cleanup(cancel)
@@ -87,15 +90,14 @@ func (p *project) command(arg string) *exec.Cmd {
 	return c
 }
 
-// claude plays a session of Claude Code.
-type claude struct {
+type agent struct {
 	*project
-	dir string // where Claude Code was started
+	dir string // where the user started the agent
 }
 
-func (p *project) claude() *claude { return &claude{p, p.root} }
+// agent starts an agent in the project.
+func (p *project) agent() *agent { return &agent{p, p.root} }
 
-// A hookRun is one run of "rv hook".
 type hookRun struct {
 	t              *testing.T
 	cmd            *exec.Cmd
@@ -104,22 +106,24 @@ type hookRun struct {
 
 type fields = map[string]any
 
-func (c *claude) start(event string, extra fields) *hookRun {
-	c.t.Helper()
-	input := fields{"hook_event_name": event, "session_id": "session-1", "cwd": c.dir}
+// start starts "rv hook" for an event.
+func (a *agent) start(event string, extra fields) *hookRun {
+	a.t.Helper()
+	input := fields{"hook_event_name": event, "session_id": "session-1", "cwd": a.dir}
 	maps.Copy(input, extra)
 	data, _ := json.Marshal(input)
-	h := &hookRun{t: c.t, cmd: c.command("hook")}
-	h.cmd.Env = append(h.cmd.Env, "CLAUDE_PROJECT_DIR="+c.dir)
+	h := &hookRun{t: a.t, cmd: a.command("hook")}
+	h.cmd.Env = append(h.cmd.Env, "CLAUDE_PROJECT_DIR="+a.dir)
 	h.cmd.Stdin = bytes.NewReader(data)
 	h.cmd.Stdout, h.cmd.Stderr = &h.stdout, &h.stderr
 	if err := h.cmd.Start(); err != nil {
-		c.t.Fatal(err)
+		a.t.Fatal(err)
 	}
 	return h
 }
 
-// wait returns what the hook printed, after checking its exit code.
+// wait waits for the end of the hook, checks its exit code and returns its
+// output.
 func (h *hookRun) wait(wantExit int) string {
 	h.t.Helper()
 	h.cmd.Wait()
@@ -129,7 +133,7 @@ func (h *hookRun) wait(wantExit int) string {
 	return h.stdout.String()
 }
 
-// wantQuiet checks that the hook ended without a word for Claude or the user.
+// wantQuiet checks that the hook printed nothing.
 func (h *hookRun) wantQuiet() {
 	h.t.Helper()
 	if out := h.wait(0); out != "" || h.stderr.Len() > 0 {
@@ -137,22 +141,23 @@ func (h *hookRun) wantQuiet() {
 	}
 }
 
-func (c *claude) prompt() string {
-	c.t.Helper()
-	return c.start("UserPromptSubmit", nil).wait(0)
+// prompt sends a prompt and returns the text that the agent gets with it.
+func (a *agent) prompt() string {
+	a.t.Helper()
+	return a.start("UserPromptSubmit", nil).wait(0)
 }
 
-// edits plays the Edit and Write tools: the hook, and then the new text.
-func (c *claude) edits(name, text string) {
-	c.t.Helper()
-	c.start("PreToolUse", fields{"tool_input": fields{"file_path": c.path(name)}}).wantQuiet()
-	c.write(name, text)
+// edits plays the Edit and Write tools: first the hook, then the new text.
+func (a *agent) edits(name, text string) {
+	a.t.Helper()
+	a.start("PreToolUse", fields{"tool_input": fields{"file_path": a.path(name)}}).wantQuiet()
+	a.write(name, text)
 }
 
 // finishes ends the turn. The hook then waits for the user.
-func (c *claude) finishes(e *editor) *hookRun {
-	c.t.Helper()
-	h := c.start("Stop", nil)
+func (a *agent) finishes(e *editor) *hookRun {
+	a.t.Helper()
+	h := a.start("Stop", nil)
 	e.waitUntilOpen()
 	return h
 }
@@ -198,12 +203,14 @@ type message struct {
 	Error  *struct{ Message string }
 }
 
+// send sends one message to rv.
 func (e *editor) send(m fields) {
 	m["jsonrpc"] = "2.0"
 	body, _ := json.Marshal(m)
 	fmt.Fprintf(e.stdin, "Content-Length: %d\r\n\r\n%s", len(body), body)
 }
 
+// read returns the next message of rv.
 func (e *editor) read() (m message, err error) {
 	header, err := textproto.NewReader(e.stdout).ReadMIMEHeader()
 	if err != nil {
@@ -227,6 +234,7 @@ func (p *project) open() *editor {
 	return e
 }
 
+// tryOpen starts an editor, and returns the error if rv refuses.
 func (p *project) tryOpen() (*editor, error) {
 	p.t.Helper()
 	e := &editor{project: p, cmd: p.command("serve"), files: map[string]fileReview{}}
@@ -273,6 +281,7 @@ func (e *editor) request(method string, params any) (json.RawMessage, error) {
 	}
 }
 
+// handle records what rv shows, and does what it asks.
 func (e *editor) handle(m message) {
 	switch m.Method {
 	case "rv/status":
@@ -317,17 +326,17 @@ func (e *editor) apply(m message) {
 	e.send(fields{"id": m.ID, "result": fields{"applied": true}})
 }
 
-// sync waits until rv has handled everything that happened before.
+// sync waits until rv is ready with everything that happened before.
 func (e *editor) sync() {
 	e.t.Helper()
-	// rv answers in order, also if it does not know the method. An answer from
+	// rv answers in order, even if it does not know the method. An answer from
 	// the editor can lead to one more round.
 	e.request("test/sync", nil)
 	e.request("test/sync", nil)
 }
 
-// waitUntilOpen returns when Claude has stopped. If that does not happen, rv
-// is ended after some time, and sync fails.
+// waitUntilOpen returns when the review is open. If it does not open, the time
+// for rv ends, and sync fails.
 func (e *editor) waitUntilOpen() {
 	e.t.Helper()
 	for e.sync(); e.status.Working; e.sync() {
@@ -335,27 +344,31 @@ func (e *editor) waitUntilOpen() {
 	}
 }
 
+// lines returns the lines of a file on disk.
 func (e *editor) lines(name string) []string {
 	text, _ := os.ReadFile(e.path(name))
 	return slices.Collect(strings.Lines(string(text)))
 }
 
+// uri returns the URI of a file in the project.
 func (e *editor) uri(name string) string {
 	path := filepath.ToSlash(e.path(name))
 	return (&url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(path, "/")}).String()
 }
 
+// name returns the file name for a URI.
 func (e *editor) name(uri string) string { return strings.TrimPrefix(uri, e.uri("")+"/") }
 
-// save writes a file as the user does.
+// save writes a file and tells rv.
 func (e *editor) save(name, text string) {
 	e.write(name, text)
 	e.send(fields{"method": "textDocument/didSave", "params": fields{"textDocument": fields{"uri": e.uri(name)}}})
 }
 
+// saves writes a file and waits until rv has the new text.
 func (e *editor) saves(name, text string) { e.t.Helper(); e.save(name, text); e.sync() }
 
-// change finds the open change that contains a text, old or new.
+// change returns the ID of the open change with this text, old or new.
 func (e *editor) change(name, text string) int {
 	e.t.Helper()
 	all := e.lines(name)
@@ -368,6 +381,7 @@ func (e *editor) change(name, text string) int {
 	return 0
 }
 
+// must sends a request that must succeed, and returns its result.
 func (e *editor) must(method string, params any) json.RawMessage {
 	e.t.Helper()
 	result, err := e.request(method, params)
@@ -378,33 +392,37 @@ func (e *editor) must(method string, params any) json.RawMessage {
 	return result
 }
 
+// accepts accepts the change with this text.
 func (e *editor) accepts(name, text string) {
 	e.t.Helper()
 	e.must("rv/accept", fields{"id": e.change(name, text)})
 }
 
+// reverts reverts the change with this text.
 func (e *editor) reverts(name, text, reason string) {
 	e.t.Helper()
 	e.must("rv/revert", fields{"id": e.change(name, text), "reason": reason})
 }
 
+// comments writes a comment on a line, counted from 1.
 func (e *editor) comments(name string, line int, text string) {
 	e.t.Helper()
 	where := fields{"start": fields{"line": line - 1}, "end": fields{"line": line}}
 	e.must("rv/comment", fields{"uri": e.uri(name), "range": where, "text": text})
 }
 
+// submits submits the review, and checks whether the agent wakes.
 func (e *editor) submits(wantWoken bool) {
 	e.t.Helper()
 	var result struct{ Woken bool }
 	json.Unmarshal(e.must("rv/submit", fields{}), &result)
 	if result.Woken != wantWoken {
-		e.t.Errorf("the submit woke Claude: %v, want %v", result.Woken, wantWoken)
+		e.t.Errorf("the submit woke the agent: %v, want %v", result.Woken, wantWoken)
 	}
 }
 
-// view shows the review of a file like a diff. "-" is old text, "+" is Claude's
-// text, and "#" is a comment on the line above it.
+// view shows the review of a file like a diff. "-" is old text, "+" is the
+// agent's text, and "#" is a comment on the line above it.
 func (e *editor) view(name string) string {
 	f := e.files[name]
 	var b strings.Builder
@@ -432,6 +450,7 @@ func (e *editor) view(name string) string {
 	return b.String()
 }
 
+// wantView compares the review of a file with the wanted view.
 func (e *editor) wantView(name, want string) {
 	e.t.Helper()
 	if got := e.view(name); got != want {
@@ -439,6 +458,7 @@ func (e *editor) wantView(name, want string) {
 	}
 }
 
+// wantFiles compares the files in the review with the wanted files.
 func (e *editor) wantFiles(want ...string) {
 	e.t.Helper()
 	var got []string
@@ -453,7 +473,7 @@ func (e *editor) wantFiles(want ...string) {
 	}
 }
 
-// quits closes the editor and waits until rv has ended.
+// quits closes the editor and waits until rv ends.
 func (e *editor) quits() {
 	e.t.Helper()
 	e.request("shutdown", nil)
@@ -464,17 +484,17 @@ func (e *editor) quits() {
 	}
 }
 
-// wantFeedback opens the file that a text for Claude names, and compares one line
-// for each element.
-func (c *claude) wantFeedback(text string, want ...string) {
-	c.t.Helper()
+// wantFeedback opens the file that a text for the agent names, and compares one
+// line for each element.
+func (a *agent) wantFeedback(text string, want ...string) {
+	a.t.Helper()
 	match := regexp.MustCompile("`(.+[.]xml)`").FindStringSubmatch(text)
 	if match == nil {
-		c.t.Fatalf("no feedback in %q", text)
+		a.t.Fatalf("no feedback in %q", text)
 	}
 	data, err := os.ReadFile(match[1])
 	if err != nil {
-		c.t.Fatal(err)
+		a.t.Fatal(err)
 	}
 	var doc struct {
 		Files []struct {
@@ -488,7 +508,7 @@ func (c *claude) wantFeedback(text string, want ...string) {
 		} `xml:"file"`
 	}
 	if err := xml.Unmarshal(data, &doc); err != nil {
-		c.t.Fatalf("%v in\n%s", err, data)
+		a.t.Fatalf("%v in\n%s", err, data)
 	}
 	var got []string
 	for _, f := range doc.Files {
@@ -497,6 +517,6 @@ func (c *claude) wantFeedback(text string, want ...string) {
 		}
 	}
 	if !slices.Equal(got, want) {
-		c.t.Errorf("Claude reads\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+		a.t.Errorf("the agent reads\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
 	}
 }

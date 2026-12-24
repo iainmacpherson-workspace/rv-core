@@ -1,5 +1,5 @@
 // Package serve is the server of one project. The editor starts it as a
-// language server, and the hooks of Claude Code connect to it.
+// language server, and the hooks of the agent connect to it.
 package serve
 
 import (
@@ -44,6 +44,7 @@ type waitingHook struct {
 	id   json.RawMessage
 }
 
+// answer ends the hook with a text and an exit code.
 func (h *waitingHook) answer(text string, exitCode int, err error) error {
 	return h.conn.Reply(h.id, hook.Answer{Text: text, ExitCode: exitCode}, err)
 }
@@ -58,8 +59,8 @@ func Run(stdin io.Reader, stdout io.Writer) error {
 	}
 	defer s.close()
 
-	// An editor that quits closes the connection while rv can still write to it.
-	// rv must then end normally, and not by this signal.
+	// An editor that quits closes the connection while rv can still write to
+	// it. rv must then end normally, and not by this signal.
 	signal.Ignore(syscall.SIGPIPE)
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
@@ -90,6 +91,7 @@ func (s *server) serveEditor() error {
 	}
 }
 
+// handle handles one message of the editor.
 func (s *server) handle(m *rpc.Message) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -106,6 +108,7 @@ func (s *server) handle(m *rpc.Message) {
 	}
 }
 
+// request returns the result of a request.
 func (s *server) request(m *rpc.Message) (any, error) {
 	switch m.Method {
 	case "initialize":
@@ -124,14 +127,14 @@ func (s *server) request(m *rpc.Message) (any, error) {
 		return nil, nil
 	case "rv/accept", "rv/revert", "rv/comment", "rv/submit":
 		if s.review.Working {
-			return nil, errors.New("Claude is working. The review opens when it stops.")
+			return nil, errors.New("the review is closed while the agent works")
 		}
 		return s.action(m)
 	}
 	return nil, errors.New("unknown method " + m.Method)
 }
 
-// action handles what the user does in an open review.
+// action handles a request of the user in an open review.
 func (s *server) action(m *rpc.Message) (any, error) {
 	switch m.Method {
 	case "rv/accept":
@@ -216,6 +219,7 @@ func (s *server) answered(m *rpc.Message) {
 	}
 }
 
+// notification handles a notification of the editor.
 func (s *server) notification(m *rpc.Message) error {
 	switch m.Method {
 	case "initialized":
@@ -241,8 +245,8 @@ func (s *server) saved(path string) error {
 	return s.changed(path)
 }
 
-// submit wakes Claude if there is something for it to do and if a hook waits.
-// Otherwise Claude gets the feedback with the next prompt.
+// submit wakes the agent if there is something for it to do and if a hook
+// waits. Otherwise the agent gets the feedback with the next prompt.
 func (s *server) submit() (woken bool, err error) {
 	if s.waiting == nil {
 		return false, nil
@@ -253,13 +257,13 @@ func (s *server) submit() (woken bool, err error) {
 	}
 	w := s.waiting
 	s.waiting = nil
-	if err := w.answer(text, 2, nil); err != nil {
-		return false, nil // Claude Code is gone
+	if err := w.answer(text, hook.WakeAgent, nil); err != nil {
+		return false, nil // the user closed the agent
 	}
 	return true, s.update(s.review.Received)
 }
 
-// feedback writes the feedback file and returns the text for Claude.
+// feedback writes the feedback file and returns the text for the agent.
 func (s *server) feedback() (string, review.Counts, error) {
 	data, counts, err := s.review.Feedback()
 	if err != nil || counts == (review.Counts{}) {
@@ -291,8 +295,9 @@ func (s *server) start(root string) error {
 	}
 	s.root, s.dir, s.token = root, dir, rand.Text()
 
-	// The files can be different now. If Claude worked when the review was
-	// saved, these are Claude's edits. Otherwise they are the user's edits.
+	// The files can be different now. If the agent worked at the last save of
+	// the review, these are the agent's edits. If not, they are the user's
+	// edits.
 	if s.review.Working {
 		s.compare()
 	} else {
@@ -306,7 +311,7 @@ func (s *server) start(root string) error {
 	return dir.WritePort(state.Port{Addr: s.listener.Addr().String(), Token: s.token})
 }
 
-// alive reports whether another server of this project is running.
+// alive reports whether another server of this project runs.
 func alive(port *state.Port) bool {
 	conn, err := net.Dial("tcp", port.Addr)
 	if err != nil {
@@ -317,6 +322,7 @@ func alive(port *state.Port) bool {
 	return err == nil
 }
 
+// close stops the server and ends the hook that waits.
 func (s *server) close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -330,13 +336,13 @@ func (s *server) close() {
 	s.endWaiting()
 }
 
-// compare shows Claude's changes, and opens the review.
+// compare finds the agent's changes and opens the review.
 func (s *server) compare() {
 	s.reread(s.review.Stopped)
 	s.review.Working = false
 }
 
-// reread gives the text of each file to update.
+// reread reads each file in the review and gives its text to update.
 func (s *server) reread(update func(path string, text []byte)) {
 	for _, path := range s.review.Paths() {
 		if text, ok := s.read(path); ok {
@@ -345,8 +351,8 @@ func (s *server) reread(update func(path string, text []byte)) {
 	}
 }
 
-// read returns the text of a file, or nil if it does not exist. If the file
-// cannot be reviewed, read removes it from the review and returns false.
+// read returns the text of a file, or nil if it does not exist. If rv
+// cannot review the file, read removes it from the review and returns false.
 func (s *server) read(path string) (text []byte, ok bool) {
 	text, err := os.ReadFile(filepath.Join(s.root, filepath.FromSlash(path)))
 	switch {
@@ -384,8 +390,8 @@ func (s *server) changed(path string) error {
 	return s.save()
 }
 
-// update changes the review, saves it and shows all files to the user again,
-// also the files that are not in the review any more.
+// update changes the review and saves it. Then it shows all files to the user
+// again, also those that are not in the review any more.
 func (s *server) update(change func()) error {
 	paths := s.review.Paths()
 	change()
@@ -405,6 +411,7 @@ func (s *server) showAll() {
 	s.showStatus()
 }
 
+// showStatus sends rv/status to the editor.
 func (s *server) showStatus() {
 	p := statusParams{Working: s.review.Working, NotReviewable: []unreviewable{}}
 	for path, reason := range s.notReviewable {
@@ -413,6 +420,7 @@ func (s *server) showStatus() {
 	s.editor.Notify("rv/status", p)
 }
 
+// showFile sends rv/changes for one file to the editor.
 func (s *server) showFile(path string) {
 	changes, comments, created := s.review.File(path)
 	p := changesParams{URI: s.uri(path), Created: created, Changes: []change{}, Comments: []comment{}}
@@ -425,10 +433,12 @@ func (s *server) showFile(path string) {
 	s.editor.Notify("rv/changes", p)
 }
 
+// showError shows an error to the user.
 func (s *server) showError(err error) {
 	s.editor.Notify("window/showMessage", map[string]any{"type": 1, "message": "rv: " + err.Error()})
 }
 
+// uri returns the URI of a path in the review.
 func (s *server) uri(path string) string {
 	return pathToURI(filepath.Join(s.root, filepath.FromSlash(path)))
 }

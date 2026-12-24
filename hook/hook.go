@@ -1,4 +1,4 @@
-// Package hook is the program that Claude Code starts for each event. It sends
+// Package hook is the program that the agent starts for each event. It sends
 // the event to the server and prints the answer. It makes no decisions.
 package hook
 
@@ -14,18 +14,19 @@ import (
 	"rv/state"
 )
 
-// An Answer is what the hook prints, and its exit code. Exit code 2 wakes
-// Claude.
+// WakeAgent is the exit code that wakes the agent.
+const WakeAgent = 2
+
 type Answer struct {
 	Text     string `json:"text"`
 	ExitCode int    `json:"exitCode"`
 }
 
-// answerTime is how long the server has for an answer. It is shorter than the
-// timeouts of Claude Code, because the user does not see those.
+// answerTime is how long the server has for an answer. The user does not see
+// the timeouts of the agent, so this time must be shorter.
 const answerTime = 20 * time.Second
 
-// Run handles one event and returns the exit code.
+// Run handles one event from the agent and returns the exit code.
 func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 	answer, err := run(stdin)
 	if err != nil {
@@ -38,6 +39,8 @@ func Run(stdin io.Reader, stdout, stderr io.Writer) int {
 	return answer.ExitCode
 }
 
+// run sends the event to the server of the project. Without a server, the
+// answer is empty.
 func run(stdin io.Reader) (answer Answer, err error) {
 	event, err := io.ReadAll(stdin)
 	if err != nil {
@@ -49,13 +52,13 @@ func run(stdin io.Reader) (answer Answer, err error) {
 	}
 	conn, err := net.Dial("tcp", port.Addr)
 	if err != nil {
-		return answer, nil // no server is running
+		return answer, nil // no server runs
 	}
 	defer conn.Close()
 	return Send(conn, port.Token, event)
 }
 
-// Send gives an event to a server and returns the answer.
+// Send gives an event to a server and returns its answer.
 func Send(conn net.Conn, token string, event json.RawMessage) (answer Answer, err error) {
 	var name struct {
 		Event string `json:"hook_event_name"`

@@ -9,32 +9,26 @@ import (
 	"rv/hook"
 )
 
-const complete = `{
-  "permissions": {"allow": ["Read(~/.local/state/rv/**)"]},
-  "hooks": {
-    "PreToolUse": [{"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "rv", "args": ["hook"]}]}],
-    "Stop": [{"hooks": [{"type": "command", "command": "/usr/bin/rv hook", "asyncRewake": true}]}],
-    "SessionStart": [{"hooks": [{"type": "command", "command": "rv hook"}]}],
-    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "rv hook"}]}],
-    "Interrupt": [{"hooks": [{"type": "command", "command": "rv hook"}]}],
-    "StopFailure": [{"hooks": [{"type": "command", "command": "rv hook"}]}],
-    "SessionEnd": [{"hooks": [{"type": "command", "command": "rv hook"}]}]
-  }
-}`
-
+// TestCheck checks the problems that rv finds in the settings.
 func TestCheck(t *testing.T) {
+	data, err := os.ReadFile("settings.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	complete := string(data)
 	tests := []struct {
 		name, settings string
 		want           []string // a part of each problem
 	}{
 		{"complete", complete, nil},
-		{"empty", `{}`, []string{"PreToolUse, Stop", "permission"}},
-		{"no wake", strings.Replace(complete, `, "asyncRewake": true`, "", 1), []string{"asyncRewake"}},
+		{"a path and no args", strings.Replace(complete, `"rv", "args": ["hook"]`, `"/usr/bin/rv hook"`, 1), nil},
+		{"empty", `{}`, []string{"PreToolUse, SessionEnd", "permission"}},
+		{"no wake", strings.Replace(complete, `"asyncRewake": true`, `"asyncRewake": false`, 1), []string{"asyncRewake"}},
 		{"another program", strings.Replace(complete, `"rv", "args"`, `"other", "args"`, 1), []string{"missing: PreToolUse."}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			user, project := t.TempDir(), t.TempDir() // the project has no settings
+			user, project := t.TempDir(), t.TempDir()
 			t.Setenv("CLAUDE_CONFIG_DIR", user)
 			if err := os.WriteFile(filepath.Join(user, "settings.json"), []byte(tt.settings), 0o600); err != nil {
 				t.Fatal(err)

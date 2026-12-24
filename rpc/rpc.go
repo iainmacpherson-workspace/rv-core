@@ -1,5 +1,4 @@
-// Package rpc reads and writes JSON-RPC messages in the format of LSP. The
-// editor and the hook both use it.
+// Package rpc reads and writes JSON-RPC messages in the format of LSP.
 package rpc
 
 import (
@@ -13,7 +12,7 @@ import (
 	"sync"
 )
 
-// requestFailed is the error code of LSP for a request that is valid but failed.
+// requestFailed is an error code of LSP.
 const requestFailed = -32803
 
 // A Message is a request, a notification or a response.
@@ -26,12 +25,12 @@ type Message struct {
 	Error   *Error          `json:"error,omitempty"`
 }
 
-// An Error is the error in a response.
 type Error struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 }
 
+// Error returns the message of the error.
 func (e *Error) Error() string { return e.Message }
 
 // A Conn is a connection. One goroutine can read while others write.
@@ -93,6 +92,7 @@ func (c *Conn) Reply(id json.RawMessage, result any, err error) error {
 	return c.write(&Message{ID: id, Result: data})
 }
 
+// send adds the parameters to a message and writes it.
 func (c *Conn) send(m *Message, params any) error {
 	data, err := json.Marshal(params)
 	if err != nil {
@@ -102,6 +102,7 @@ func (c *Conn) send(m *Message, params any) error {
 	return c.write(m)
 }
 
+// write writes one message with its header.
 func (c *Conn) write(m *Message) error {
 	m.JSONRPC = "2.0"
 	body, err := json.Marshal(m)

@@ -8,7 +8,6 @@ import (
 	"rv/rpc"
 )
 
-// event is the part of a hook event that rv needs.
 type event struct {
 	Name      string `json:"hook_event_name"`
 	SessionID string `json:"session_id"`
@@ -31,6 +30,7 @@ func (e *event) working() bool {
 	return false
 }
 
+// serveHooks answers the hooks until the server stops.
 func (s *server) serveHooks() {
 	for {
 		conn, err := s.listener.Accept()
@@ -75,8 +75,8 @@ func (s *server) serveHook(conn *rpc.Conn) {
 	}
 }
 
-// event handles one event and returns the text for Claude. If the hook has to
-// wait, event sets s.waiting.
+// event handles one event and returns the text for the agent. If the hook has
+// to wait, event sets s.waiting.
 func (s *server) event(e *event, hook *waitingHook) (string, error) {
 	switch e.Name {
 	case "SessionStart":
@@ -109,8 +109,8 @@ func (s *server) event(e *event, hook *waitingHook) (string, error) {
 	return "", nil
 }
 
-// prompt starts a turn. The text for Claude is the feedback, and the workflow
-// if the session does not know it yet.
+// prompt starts a turn. It returns the feedback, and the workflow if the
+// session does not know it yet.
 func (s *server) prompt(session string) (string, error) {
 	s.endWaiting()
 	clear(s.notReviewable)
@@ -125,7 +125,7 @@ func (s *server) prompt(session string) (string, error) {
 	return text, s.update(s.review.Received)
 }
 
-// beforeEdit records a file just before Claude edits it.
+// beforeEdit records a file just before the agent edits it.
 func (s *server) beforeEdit(file string) error {
 	path := relative(s.root, file)
 	if path == "" {
@@ -139,7 +139,7 @@ func (s *server) beforeEdit(file string) error {
 	return s.save()
 }
 
-// stopped opens the review.
+// stopped shows the agent's changes and opens the review.
 func (s *server) stopped() error {
 	if !s.review.Working {
 		return nil
@@ -147,7 +147,7 @@ func (s *server) stopped() error {
 	return s.update(s.compare)
 }
 
-// endWaiting ends the hook that waits, without waking Claude.
+// endWaiting ends the hook that waits. The agent does not wake.
 func (s *server) endWaiting() {
 	if s.waiting != nil {
 		s.waiting.answer("", 0, nil)
