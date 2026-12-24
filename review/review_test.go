@@ -384,6 +384,28 @@ func TestComments(t *testing.T) {
 	want(review.Comment{Start: 3, End: 5, Text: "two, changed"})
 }
 
+// TestCommentOnADeletion checks that the agent gets the lines that it deleted.
+func TestCommentOnADeletion(t *testing.T) {
+	s := edited(t, "a\nb\nc\nd\n", "a\nd\n")
+	if s.r.Comment(path, nil, 2, 2, "x") == nil {
+		t.Error("a comment without a deletion is no error")
+	}
+	if err := s.r.Comment(path, nil, 1, 1, "Why?"); err != nil {
+		t.Fatal(err)
+	}
+	s.wantFeedback(`comment 1 -b -c "Why?"`, `open 1`)
+	s.save("new\na\nd\n")
+	s.wantFeedback(`comment 2 -b -c "Why?"`, `open 2`)
+
+	s.revert("b", "") // the comment is then on the lines that are back
+	s.wantFeedback(`comment 3-4 "b/c/" "Why?"`, `reverted 3-4 -b -c`)
+	s.save("new\na\nd\n")
+	s.wantFeedback(`comment 2 -b -c "Why?"`, `open 2`)
+
+	s.accept("b")
+	s.wantFeedback(`comment 2 -b -c "Why?"`, `accepted 2`)
+}
+
 // TestRandomDecisions checks texts with many equal lines, because there is more
 // than one way to compare them. Each action must still decide about one change,
 // and reverts must give the old text back.

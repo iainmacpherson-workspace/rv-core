@@ -11,7 +11,7 @@ import (
 	"znkr.io/diff/textdiff"
 )
 
-const Format = `- comment: the user asks a question or wants a change.
+const Format = `- comment: the user asks a question or wants a change. If it has a diff, it is about the lines that you deleted.
 - reverted: the user removed this change and does not want it back.
 - edited: the user changed your code. Their version is the correct one.
 - accepted: this change is finished.
@@ -62,10 +62,13 @@ func (r *Review) Feedback() ([]byte, Counts, error) {
 		}
 		for _, c := range f.Comments {
 			counts.Comments++
-			add("comment", c.Start, c.End, xmlElement{
-				Code: &cdata{strings.Join(c.Code, "")},
-				Text: &cdata{c.Text},
-			})
+			e := xmlElement{Text: &cdata{c.Text}}
+			if len(c.Code) == 0 && len(c.Deleted) > 0 {
+				e.Diff = f.patch(c.Start, c.End, c.Deleted, nil)
+			} else {
+				e.Code = &cdata{strings.Join(c.Code, "")}
+			}
+			add("comment", c.Start, c.End, e)
 		}
 		for _, d := range f.Decisions {
 			switch {
@@ -74,14 +77,14 @@ func (r *Review) Feedback() ([]byte, Counts, error) {
 				add("accepted", d.Start, d.End, xmlElement{})
 			case d.reverted():
 				counts.Reverted++
-				e := xmlElement{Diff: f.patch(d, d.Old, d.Agent)}
+				e := xmlElement{Diff: f.patch(d.Start, d.End, d.Old, d.Agent)}
 				if d.Reason != "" {
 					e.Reason = &cdata{d.Reason}
 				}
 				add("reverted", d.Start, d.End, e)
 			default:
 				counts.Edited++
-				add("edited", d.Start, d.End, xmlElement{Diff: f.patch(d, d.Agent, d.Now)})
+				add("edited", d.Start, d.End, xmlElement{Diff: f.patch(d.Start, d.End, d.Agent, d.Now)})
 			}
 		}
 		for _, c := range f.Changes {
@@ -99,10 +102,11 @@ func (r *Review) Feedback() ([]byte, Counts, error) {
 	return append(text, '\n'), counts, nil
 }
 
-// patch returns a unified diff of two texts at the place of a decision.
-func (f *file) patch(d *decision, before, after []string) *cdata {
-	x := splice(f.Current, d.Start, d.End, before)
-	y := splice(f.Current, d.Start, d.End, after)
+// patch returns a unified diff of two texts in place of the lines from start to
+// end.
+func (f *file) patch(start, end int, before, after []string) *cdata {
+	x := splice(f.Current, start, end, before)
+	y := splice(f.Current, start, end, after)
 	return &cdata{textdiff.Unified(strings.Join(x, ""), strings.Join(y, ""))}
 }
 

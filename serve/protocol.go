@@ -19,6 +19,9 @@ package serve
 // must have no unsaved edits before a revert. For a revert, rv sends
 // workspace/applyEdit, and the editor must then save the file.
 //
+// If a change only deletes lines, its range is empty. A comment on the deleted
+// lines has the same range.
+//
 // The agent reads the saved files, so the user must save the files of the
 // review before a submit.
 //

@@ -48,7 +48,8 @@ type Comment struct {
 
 type comment struct {
 	Comment
-	Code []string
+	Code    []string
+	Deleted []string // for a comment on a deletion, the lines that the agent deleted
 }
 
 // decision is a change that the user decided about, and that the agent does not
@@ -198,7 +199,7 @@ func (r *Review) Saved(path string, text []byte) {
 	}
 	f.Decisions = decisions
 	for _, c := range f.Comments {
-		c.Start, c.End = move(c.Start, c.End, edits)
+		c.Start, c.End = follow(c.Start, c.End, edits, post, c.Deleted)
 		c.Code = post[c.Start:c.End]
 	}
 	last := 0 // the end of the previous change
@@ -276,8 +277,20 @@ func (r *Review) Revert(id int, reason string) (Replacement, bool) {
 	}, true
 }
 
+// deletedAt returns the lines of an open change that only deletes lines, or nil
+// if there is no such change at this place.
+func (f *file) deletedAt(line int) []string {
+	for _, c := range f.Changes {
+		if c.Start == line && c.End == line && len(c.Old) > 0 {
+			return c.Old
+		}
+	}
+	return nil
+}
+
 // Comment adds, changes or deletes a comment. An empty text deletes it. The
-// file does not have to be in the review.
+// file does not have to be in the review. An empty range is a comment on the
+// lines that the agent deleted there.
 func (r *Review) Comment(path string, content []byte, start, end int, text string) error {
 	f := r.Files[path]
 	if f == nil {
@@ -286,6 +299,10 @@ func (r *Review) Comment(path string, content []byte, start, end int, text strin
 	i := slices.IndexFunc(f.Comments, func(c *comment) bool {
 		return c.Start == start && c.End == end
 	})
+	var deleted []string
+	if start == end {
+		deleted = f.deletedAt(start)
+	}
 	switch {
 	case i >= 0 && text == "":
 		f.Comments = slices.Delete(f.Comments, i, i+1)
@@ -294,12 +311,13 @@ func (r *Review) Comment(path string, content []byte, start, end int, text strin
 		f.Comments[i].Text = text
 	case text == "":
 		// There is nothing to delete.
-	case start < 0 || start >= end || end > len(f.Current):
+	case start < 0 || end > len(f.Current) || start >= end && deleted == nil:
 		return errors.New("the comment has no lines in the file")
 	default:
 		f.Comments = append(f.Comments, &comment{
 			Comment: Comment{start, end, text},
 			Code:    f.Current[start:end],
+			Deleted: deleted,
 		})
 		r.Files[path] = f
 	}
