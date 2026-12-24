@@ -11,7 +11,7 @@ import (
 	"znkr.io/diff/textdiff"
 )
 
-const Format = `- comment: the user asks a question or wants a change.
+const Format = `- comment: the user asks a question or wants a change. It can also be about a change at its lines or next to them, for example about lines that you deleted. The change then has a diff.
 - reverted: the user removed this change and does not want it back.
 - edited: the user changed your code. Their version is the correct one.
 - accepted: this change is finished.
@@ -71,21 +71,21 @@ func (r *Review) Feedback() ([]byte, Counts, error) {
 			switch {
 			case d.accepted():
 				counts.Accepted++
-				add("accepted", d.Start, d.End, xmlElement{})
+				add("accepted", d.Start, d.End, xmlElement{Diff: f.commented(d.Start, d.End, d.Old, d.Agent)})
 			case d.reverted():
 				counts.Reverted++
-				e := xmlElement{Diff: f.patch(d, d.Old, d.Agent)}
+				e := xmlElement{Diff: f.patch(d.Start, d.End, d.Old, d.Agent)}
 				if d.Reason != "" {
 					e.Reason = &cdata{d.Reason}
 				}
 				add("reverted", d.Start, d.End, e)
 			default:
 				counts.Edited++
-				add("edited", d.Start, d.End, xmlElement{Diff: f.patch(d, d.Agent, d.Now)})
+				add("edited", d.Start, d.End, xmlElement{Diff: f.patch(d.Start, d.End, d.Agent, d.Now)})
 			}
 		}
 		for _, c := range f.Changes {
-			add("open", c.Start, c.End, xmlElement{})
+			add("open", c.Start, c.End, xmlElement{Diff: f.commented(c.Start, c.End, c.Old, c.New)})
 		}
 		if len(elements) > 0 {
 			slices.SortStableFunc(elements, func(a, b xmlElement) int { return cmp.Compare(a.start, b.start) })
@@ -99,10 +99,22 @@ func (r *Review) Feedback() ([]byte, Counts, error) {
 	return append(text, '\n'), counts, nil
 }
 
-// patch returns a unified diff of two texts at the place of a decision.
-func (f *file) patch(d *decision, before, after []string) *cdata {
-	x := splice(f.Current, d.Start, d.End, before)
-	y := splice(f.Current, d.Start, d.End, after)
+// commented returns the diff of a change if a comment is at its lines or next to
+// them, and nil if not. The file does not show the old text, and the comment can
+// be about it. A change that only adds lines has no old text.
+func (f *file) commented(start, end int, before, after []string) *cdata {
+	touches := func(c *comment) bool { return c.Start <= end && start <= c.End }
+	if len(before) == 0 || !slices.ContainsFunc(f.Comments, touches) {
+		return nil
+	}
+	return f.patch(start, end, before, after)
+}
+
+// patch returns a unified diff of two texts in place of the lines from start to
+// end.
+func (f *file) patch(start, end int, before, after []string) *cdata {
+	x := splice(f.Current, start, end, before)
+	y := splice(f.Current, start, end, after)
 	return &cdata{textdiff.Unified(strings.Join(x, ""), strings.Join(y, ""))}
 }
 
