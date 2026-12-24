@@ -1,0 +1,18 @@
+{
+  "permissions": { "allow": ["Read(~/.local/state/rv/**)"] },
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Edit|Write",
+        "hooks": [{ "type": "command", "command": "rv", "args": ["hook", "claude"] }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "rv", "args": ["hook", "claude"],
+                    "asyncRewake": true, "timeout": 86400 }] }
+    ],
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "rv", "args": ["hook", "claude"] }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "rv", "args": ["hook", "claude"] }] }],
+    "Interrupt": [{ "hooks": [{ "type": "command", "command": "rv", "args": ["hook", "claude"] }] }],
+    "StopFailure": [{ "hooks": [{ "type": "command", "command": "rv", "args": ["hook", "claude"] }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "rv", "args": ["hook", "claude"] }] }]
+  }
+}

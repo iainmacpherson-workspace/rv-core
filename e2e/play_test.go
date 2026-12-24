@@ -1,6 +1,6 @@
 // These tests check the rv program from the outside. They start rv as a program
 // and use real files. They play the two programs around it: the editor, which
-// talks to "rv serve", and the agent, which starts "rv hook".
+// talks to "rv serve", and the agent, which starts "rv hook claude".
 package e2e
 
 import (
@@ -24,25 +24,27 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"rv/hook"
-	"rv/serve"
 )
 
 const patience = 10 * time.Second // the longest time that a program can run
 
-// TestMain runs the tests, or rv itself: the tests start their own program with
-// RV_TEST set.
+var rv string // the path of the program
+
+// TestMain builds rv and runs the tests with it.
 func TestMain(m *testing.M) {
-	if os.Getenv("RV_TEST") == "" {
-		os.Exit(m.Run())
+	dir, err := os.MkdirTemp("", "rv")
+	if err != nil {
+		panic(err)
 	}
-	if os.Args[1] == "hook" {
-		os.Exit(hook.Run(os.Stdin, os.Stdout, os.Stderr))
+	rv = filepath.Join(dir, "rv.exe") // Windows needs the ending
+	code := 1
+	if out, err := exec.Command("go", "build", "-o", rv, "rv/cmd/rv").CombinedOutput(); err != nil {
+		fmt.Printf("build rv: %v\n%s", err, out)
+	} else {
+		code = m.Run()
 	}
-	if err := serve.Run(os.Stdin, os.Stdout); err != nil {
-		os.Exit(1)
-	}
+	os.RemoveAll(dir)
+	os.Exit(code)
 }
 
 type project struct {
@@ -81,12 +83,12 @@ func (p *project) wantFile(name, want string) {
 }
 
 // command prepares a run of rv, which must end before the time is over.
-func (p *project) command(arg string) *exec.Cmd {
+func (p *project) command(args ...string) *exec.Cmd {
 	ctx, cancel := context.WithTimeout(context.Background(), patience)
 	p.t.Cleanup(cancel)
-	c := exec.CommandContext(ctx, os.Args[0], arg)
+	c := exec.CommandContext(ctx, rv, args...)
 	c.Dir = p.root
-	c.Env = append(os.Environ(), "RV_TEST=1", "XDG_STATE_HOME="+p.state, "LocalAppData="+p.state)
+	c.Env = append(os.Environ(), "XDG_STATE_HOME="+p.state, "LocalAppData="+p.state)
 	return c
 }
 
@@ -106,13 +108,13 @@ type hookRun struct {
 
 type fields = map[string]any
 
-// start starts "rv hook" for an event.
+// start starts the hook of an event.
 func (a *agent) start(event string, extra fields) *hookRun {
 	a.t.Helper()
 	input := fields{"hook_event_name": event, "session_id": "session-1", "cwd": a.dir}
 	maps.Copy(input, extra)
 	data, _ := json.Marshal(input)
-	h := &hookRun{t: a.t, cmd: a.command("hook")}
+	h := &hookRun{t: a.t, cmd: a.command("hook", "claude")}
 	h.cmd.Env = append(h.cmd.Env, "CLAUDE_PROJECT_DIR="+a.dir)
 	h.cmd.Stdin = bytes.NewReader(data)
 	h.cmd.Stdout, h.cmd.Stderr = &h.stdout, &h.stderr

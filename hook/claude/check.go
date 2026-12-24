@@ -1,4 +1,4 @@
-package hook
+package claude
 
 import (
 	_ "embed"
@@ -17,7 +17,7 @@ import (
 //go:embed settings.json
 var needed []byte
 
-var rvHook = regexp.MustCompile(`rv(\.exe)?"? hook$`)
+var rvHook = regexp.MustCompile(`rv(\.exe)?"? hook claude$`)
 
 type settings struct {
 	Permissions struct {
@@ -32,7 +32,7 @@ type settings struct {
 	} `json:"hooks"`
 }
 
-// Check returns what is missing in the settings of the agent for a project.
+// Check returns what is missing in the settings of Claude Code for a project.
 func Check(project string) ([]string, error) {
 	user := os.Getenv("CLAUDE_CONFIG_DIR")
 	if user == "" {

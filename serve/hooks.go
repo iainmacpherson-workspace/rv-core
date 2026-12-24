@@ -3,32 +3,10 @@ package serve
 import (
 	"encoding/json"
 	"errors"
-	"slices"
 
+	"rv/hook"
 	"rv/rpc"
 )
-
-type event struct {
-	Name      string `json:"hook_event_name"`
-	SessionID string `json:"session_id"`
-	ToolInput struct {
-		FilePath string `json:"file_path"`
-	} `json:"tool_input"`
-	BackgroundTasks []struct {
-		Type   string `json:"type"`
-		Status string `json:"status"`
-	} `json:"background_tasks"`
-}
-
-// working reports whether a background task that can edit files still runs.
-func (e *event) working() bool {
-	for _, t := range e.BackgroundTasks {
-		if t.Status == "running" && slices.Contains([]string{"subagent", "workflow", "teammate"}, t.Type) {
-			return true
-		}
-	}
-	return false
-}
 
 // serveHooks answers the hooks until the server stops.
 func (s *server) serveHooks() {
@@ -51,67 +29,64 @@ func (s *server) serveHook(conn *rpc.Conn) {
 		return
 	}
 	var p struct {
-		Token string `json:"token"`
-		Event event  `json:"event"`
+		Token string     `json:"token"`
+		Event hook.Event `json:"event"`
 	}
 	if err := json.Unmarshal(m.Params, &p); err != nil || p.Token != s.token {
 		conn.Reply(m.ID, nil, errors.New("the token is wrong"))
 		return
 	}
 
-	hook := &waitingHook{conn, m.ID}
+	h := &waitingHook{conn, m.ID}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	text, err := s.event(&p.Event, hook)
-	if s.waiting != hook {
-		hook.answer(text, 0, err)
+	text, err := s.event(p.Event, h)
+	if s.waiting != h {
+		h.answer(text, err)
 		return
 	}
 	s.mu.Unlock()
 	conn.Read() // returns when the hook ends
 	s.mu.Lock()
-	if s.waiting == hook {
+	if s.waiting == h {
 		s.waiting = nil
 	}
 }
 
 // event handles one event and returns the text for the agent. If the hook has
 // to wait, event sets s.waiting.
-func (s *server) event(e *event, hook *waitingHook) (string, error) {
+func (s *server) event(e hook.Event, h *waitingHook) (string, error) {
 	switch e.Name {
-	case "SessionStart":
-		s.sessions[e.SessionID] = true
+	case hook.SessionStarted:
+		s.sessions[e.Session] = true
 		return workflow, nil
 
-	case "UserPromptSubmit":
-		return s.prompt(e.SessionID)
+	case hook.TurnStarted:
+		return s.turnStarted(e.Session)
 
-	case "PreToolUse":
-		return "", s.beforeEdit(e.ToolInput.FilePath)
+	case hook.BeforeEdit:
+		return "", s.beforeEdit(e.File)
 
-	case "Stop":
-		if e.working() {
-			return "", nil
-		}
+	case hook.TurnFinished:
 		if err := s.stopped(); err != nil {
 			return "", err
 		}
 		s.endWaiting()
-		s.waiting = hook
+		s.waiting = h
 
-	case "Interrupt", "StopFailure":
+	case hook.TurnInterrupted:
 		return "", s.stopped()
 
-	case "SessionEnd":
+	case hook.SessionEnded:
 		s.endWaiting()
 		return "", s.stopped()
 	}
 	return "", nil
 }
 
-// prompt starts a turn. It returns the feedback, and the workflow if the
-// session does not know it yet.
-func (s *server) prompt(session string) (string, error) {
+// turnStarted handles the start of a turn. It returns the feedback, and the
+// workflow if the session does not know it yet.
+func (s *server) turnStarted(session string) (string, error) {
 	s.endWaiting()
 	clear(s.notReviewable)
 	text, _, err := s.feedback()
@@ -150,7 +125,7 @@ func (s *server) stopped() error {
 // endWaiting ends the hook that waits. The agent does not wake.
 func (s *server) endWaiting() {
 	if s.waiting != nil {
-		s.waiting.answer("", 0, nil)
+		s.waiting.answer("", nil)
 		s.waiting = nil
 	}
 }
