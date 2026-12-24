@@ -9,7 +9,7 @@ import (
 
 const workflow = `The user reviews your edits in their editor, with a tool called rv. Edit files as normal. When your turn ends, the user sees your changes as a review.
 
-The review contains only the changes that you make with the Edit and Write tools.
+The review contains only the changes that you make with your edit tools, and not the changes that you make with commands.
 
 The user accepts, reverts or edits each change, and can write comments. Their feedback is in an XML file. You get its path in a new turn or with their next prompt. The file contains:
 

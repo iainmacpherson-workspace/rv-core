@@ -376,3 +376,13 @@ func TestWrongToken(t *testing.T) {
 		t.Errorf("rv answered %q", text)
 	}
 }
+
+// TestWrongCommand checks the exit code of a hook with the wrong arguments. With
+// 2, Claude Code would block each edit.
+func TestWrongCommand(t *testing.T) {
+	c := newProject(t, nil).command("hook")
+	c.Run()
+	if got := c.ProcessState.ExitCode(); got != 1 {
+		t.Errorf("the exit code is %d, want 1", got)
+	}
+}

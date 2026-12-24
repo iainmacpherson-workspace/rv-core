@@ -38,15 +38,15 @@ type server struct {
 	sessions      map[string]bool // sessions that know the workflow
 }
 
-// waitingHook is the Stop hook that waits until the user submits.
+// waitingHook is the hook of a finished turn. It waits until the user submits.
 type waitingHook struct {
 	conn *rpc.Conn
 	id   json.RawMessage
 }
 
-// answer ends the hook with a text and an exit code.
-func (h *waitingHook) answer(text string, exitCode int, err error) error {
-	return h.conn.Reply(h.id, hook.Answer{Text: text, ExitCode: exitCode}, err)
+// answer ends the hook with a text for the agent.
+func (h *waitingHook) answer(text string, err error) error {
+	return h.conn.Reply(h.id, text, err)
 }
 
 // Run serves the editor until it closes the connection.
@@ -257,7 +257,7 @@ func (s *server) submit() (woken bool, err error) {
 	}
 	w := s.waiting
 	s.waiting = nil
-	if err := w.answer(text, hook.WakeAgent, nil); err != nil {
+	if err := w.answer(text, nil); err != nil {
 		return false, nil // the user closed the agent
 	}
 	return true, s.update(s.review.Received)
@@ -318,7 +318,7 @@ func alive(port *state.Port) bool {
 		return false
 	}
 	defer conn.Close()
-	_, err = hook.Send(conn, port.Token, []byte("{}"))
+	_, err = hook.SendTo(conn, port.Token, hook.Event{})
 	return err == nil
 }
 

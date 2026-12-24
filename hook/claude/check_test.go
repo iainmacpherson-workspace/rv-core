@@ -1,4 +1,4 @@
-package hook_test
+package claude_test
 
 import (
 	"os"
@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"rv/hook"
+	"rv/hook/claude"
 )
 
 // TestCheck checks the problems that rv finds in the settings.
@@ -21,7 +21,7 @@ func TestCheck(t *testing.T) {
 		want           []string // a part of each problem
 	}{
 		{"complete", complete, nil},
-		{"a path and no args", strings.Replace(complete, `"rv", "args": ["hook"]`, `"/usr/bin/rv hook"`, 1), nil},
+		{"a path and no args", strings.Replace(complete, `"rv", "args": ["hook", "claude"]`, `"/usr/bin/rv hook claude"`, 1), nil},
 		{"empty", `{}`, []string{"PreToolUse, SessionEnd", "permission"}},
 		{"no wake", strings.Replace(complete, `"asyncRewake": true`, `"asyncRewake": false`, 1), []string{"asyncRewake"}},
 		{"another program", strings.Replace(complete, `"rv", "args"`, `"other", "args"`, 1), []string{"missing: PreToolUse."}},
@@ -33,7 +33,7 @@ func TestCheck(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(user, "settings.json"), []byte(tt.settings), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			got, err := hook.Check(project)
+			got, err := claude.Check(project)
 			if err != nil || len(got) != len(tt.want) {
 				t.Fatalf("got %q (%v), want %q", got, err, tt.want)
 			}

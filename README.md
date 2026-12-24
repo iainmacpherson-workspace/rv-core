@@ -12,7 +12,7 @@ The agent edits your files and does not ask first. When the agent stops, your ed
    go build -o ~/.local/bin/rv ./cmd/rv
    ```
 
-2. Add the settings in [hook/settings.json](hook/settings.json) to `~/.claude/settings.json`.
+2. Add the settings in [hook/claude/settings.json](hook/claude/settings.json) to `~/.claude/settings.json`.
 3. On Windows, change the permission rule to `Read(~/AppData/Local/rv/**)`. This rule lets the agent read your feedback.
 4. Run `rv check` in the folder of your project. It shows the settings that are missing.
 5. Install an rv plugin for your editor.
@@ -38,5 +38,7 @@ The review contains only the edits that the agent makes with its edit tools. If 
 ## Development
 
 To write a plugin for an editor, read [serve/protocol.go](serve/protocol.go).
+
+To add an agent, translate its hooks into the events in [hook/hook.go](hook/hook.go).
 
 Run the tests with `go test ./...`.
