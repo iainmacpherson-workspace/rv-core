@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"rv/hook/claude"
+	"github.com/iainmacpherson-workspace/rv-core/hook/claude"
 )
 
 // TestCheck checks the problems that rv finds in the settings.

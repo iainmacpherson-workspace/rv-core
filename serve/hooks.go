@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 
-	"rv/hook"
-	"rv/rpc"
+	"github.com/iainmacpherson-workspace/rv-core/hook"
+	"github.com/iainmacpherson-workspace/rv-core/rpc"
 )
 
 // serveHooks answers the hooks until the server stops.

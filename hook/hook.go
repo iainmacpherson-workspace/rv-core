@@ -9,8 +9,8 @@ import (
 	"net"
 	"time"
 
-	"rv/rpc"
-	"rv/state"
+	"github.com/iainmacpherson-workspace/rv-core/rpc"
+	"github.com/iainmacpherson-workspace/rv-core/state"
 )
 
 // The names of the events.

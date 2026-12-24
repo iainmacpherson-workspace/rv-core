@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"rv/review"
+	"github.com/iainmacpherson-workspace/rv-core/review"
 )
 
 const workflow = `The user reviews your edits in their editor, with a tool called rv. Edit files as normal. When your turn ends, the user sees your changes as a review.

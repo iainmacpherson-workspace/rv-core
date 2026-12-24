@@ -38,7 +38,7 @@ func TestMain(m *testing.M) {
 	}
 	rv = filepath.Join(dir, "rv.exe") // Windows needs the ending
 	code := 1
-	if out, err := exec.Command("go", "build", "-o", rv, "rv/cmd/rv").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-o", rv, "github.com/iainmacpherson-workspace/rv-core/cmd/rv").CombinedOutput(); err != nil {
 		fmt.Printf("build rv: %v\n%s", err, out)
 	} else {
 		code = m.Run()

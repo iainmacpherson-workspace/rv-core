@@ -5,8 +5,8 @@ import (
 	"os"
 	"strings"
 
-	"rv/hook/claude"
-	"rv/serve"
+	"github.com/iainmacpherson-workspace/rv-core/hook/claude"
+	"github.com/iainmacpherson-workspace/rv-core/serve"
 )
 
 const usage = `usage:
