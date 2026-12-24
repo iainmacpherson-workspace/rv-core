@@ -246,7 +246,9 @@ func TestFeedbackAfterMoreEdits(t *testing.T) {
 		{"the user edits an accepted change", func(s *session) { s.accept("B"); s.save("a\nX\nc\n") }, `edited 2 -B +X`},
 		{"the user adds lines above", func(s *session) { s.accept("B"); s.save("x\ny\na\nB\nc\n") }, `accepted 4`},
 		{"the user types the old text", func(s *session) { s.save("a\nb\nc\n") }, `reverted 2 -b +B`},
-		{"the user undoes a revert", func(s *session) { s.revert("B", "x"); s.save("a\nB\nc\n") }, `accepted 2`},
+		{"the user undoes a revert", func(s *session) { s.revert("B", "x"); s.save("a\nB\nc\n") }, `open 2`},
+		{"the user undoes an edit", func(s *session) { s.save("a\nX\nc\n"); s.save("a\nB\nc\n") }, `open 2`},
+		{"the user undoes an edit of an accepted change", func(s *session) { s.accept("B"); s.save("a\nX\nc\n"); s.save("a\nB\nc\n") }, `accepted 2`},
 		{"the user reverts by hand after accept", func(s *session) { s.accept("B"); s.save("a\nb\nc\n") }, `reverted 2 -b +B`},
 		{"a formatter runs during a revert", func(s *session) { s.r.Revert(s.change("B").ID, "x"); s.save("a\nb\n  c\n") }, `reverted 2 -b +B "x"`},
 	}
@@ -266,13 +268,46 @@ func TestUndoOfARevertWithoutOldText(t *testing.T) {
 	added.revert("B", "x")
 	added.wantFeedback(`reverted 1 +B "x"`)
 	added.save("a\nB\nc\n")
-	added.wantFeedback(`accepted 2`)
+	added.wantFeedback(`open 2`)
 
 	deleted := edited(t, "a\nb\nc\n", "a\nc\n")
 	deleted.revert("b", "x")
 	deleted.wantFeedback(`reverted 2 -b "x"`)
 	deleted.save("a\nc\n")
-	deleted.wantFeedback(`accepted 1`)
+	deleted.wantFeedback(`open 1`)
+}
+
+// TestUndoOfTwoReverts checks that the changes come back in line order, and
+// that the user can revert them again.
+func TestUndoOfTwoReverts(t *testing.T) {
+	s := edited(t, "a\nb\nc\nd\n", "A\nb\nC\nd\n")
+	s.revert("A", "")
+	s.revert("C", "")
+	s.save("a\nb\nC\nd\n")
+	s.wantView(" a\n b\n-c\n+C\n d\n")
+	s.save("A\nb\nC\nd\n")
+	s.wantView("-a\n+A\n b\n-c\n+C\n d\n")
+	s.revert("A", "again")
+	s.wantFeedback(`reverted 1 -a +A "again"`, `open 3`)
+}
+
+// TestUndoOfADeletedNewFile checks that rv still knows that the agent created
+// the file.
+func TestUndoOfADeletedNewFile(t *testing.T) {
+	for _, text := range []string{"a\n", ""} {
+		r := review.New()
+		r.BeforeEdit(path, nil)
+		r.Stopped(path, []byte(text))
+		r.Saved(path, nil)
+		r.Saved(path, []byte(text))
+		changes, _, created := r.File(path)
+		if len(changes) != 1 || !created {
+			t.Fatalf("text %q: got the changes %v, created %v", text, changes, created)
+		}
+		if rep, _ := r.Revert(changes[0].ID, ""); !rep.Delete {
+			t.Errorf("text %q: the second revert does not delete the file", text)
+		}
+	}
 }
 
 // TestUndoOfARevertWithEqualLines checks that the text comes back at its place,
@@ -281,7 +316,7 @@ func TestUndoOfARevertWithEqualLines(t *testing.T) {
 	s := edited(t, "b\na\na\n", "c\nb\nb\na\n")
 	s.revert("a", "")
 	s.save("c\nb\nb\na\n")
-	s.wantFeedback("open 1-2", "accepted 3")
+	s.wantFeedback("open 1-2", "open 3")
 }
 
 // TestAgentWorksAgain checks the open changes after a second turn of the agent.
