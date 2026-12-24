@@ -1,4 +1,3 @@
-// rv is a code review tool for the edits of Claude Code.
 package main
 
 import (
@@ -11,10 +10,11 @@ import (
 )
 
 const usage = `usage:
-  rv serve   started by the editor as a language server
-  rv hook    started by Claude Code for each hook event
-  rv check   shows what is missing in the settings of Claude Code for this folder`
+  rv serve   holds the review. The editor starts it as a language server.
+  rv hook    sends a hook event to the server. The agent starts it.
+  rv check   shows the settings of the agent that are missing for this folder.`
 
+// main runs the command in the first argument.
 func main() {
 	command := ""
 	if len(os.Args) == 2 {
@@ -39,6 +39,6 @@ func main() {
 		}
 	default:
 		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(1) // 2 would block an edit if a hook has the wrong arguments
+		os.Exit(1) // if a hook has the wrong arguments, 2 would block an edit
 	}
 }

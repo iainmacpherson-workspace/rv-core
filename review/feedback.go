@@ -11,7 +11,12 @@ import (
 	"znkr.io/diff/textdiff"
 )
 
-// Counts is the number of comments and decisions in the feedback.
+const Format = `- comment: the user asks a question or wants a change.
+- reverted: the user removed this change and does not want it back.
+- edited: the user changed your code. Their version is the correct one.
+- accepted: this change is finished.
+- open: the change still needs a decision.`
+
 type Counts struct {
 	Comments, Reverted, Edited, Accepted int
 }
@@ -41,8 +46,8 @@ type cdata struct {
 	Text string `xml:",cdata"`
 }
 
-// Feedback returns the XML for Claude: all comments and decisions that Claude
-// has not received, and the open changes.
+// Feedback returns the XML for the agent: the open changes, and all comments
+// and decisions that are new for the agent.
 func (r *Review) Feedback() ([]byte, Counts, error) {
 	var review xmlReview
 	var counts Counts
@@ -69,14 +74,14 @@ func (r *Review) Feedback() ([]byte, Counts, error) {
 				add("accepted", d.Start, d.End, xmlElement{})
 			case d.reverted():
 				counts.Reverted++
-				e := xmlElement{Diff: f.patch(d, d.Old, d.Claude)}
+				e := xmlElement{Diff: f.patch(d, d.Old, d.Agent)}
 				if d.Reason != "" {
 					e.Reason = &cdata{d.Reason}
 				}
 				add("reverted", d.Start, d.End, e)
 			default:
 				counts.Edited++
-				add("edited", d.Start, d.End, xmlElement{Diff: f.patch(d, d.Claude, d.Now)})
+				add("edited", d.Start, d.End, xmlElement{Diff: f.patch(d, d.Agent, d.Now)})
 			}
 		}
 		for _, c := range f.Changes {
@@ -94,7 +99,7 @@ func (r *Review) Feedback() ([]byte, Counts, error) {
 	return append(text, '\n'), counts, nil
 }
 
-// patch returns a unified diff between two texts at the place of a decision.
+// patch returns a unified diff of two texts at the place of a decision.
 func (f *file) patch(d *decision, before, after []string) *cdata {
 	x := splice(f.Current, d.Start, d.End, before)
 	y := splice(f.Current, d.Start, d.End, after)

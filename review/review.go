@@ -1,6 +1,6 @@
-// Package review holds the review of Claude's changes: the open changes, the
-// user's comments and decisions, and the feedback for Claude. It works only
-// with texts in memory.
+// Package review holds the review of the agent's changes: what is open, what
+// the user decided, and the feedback for the agent. It works only with texts in
+// memory.
 package review
 
 import (
@@ -9,34 +9,33 @@ import (
 	"slices"
 )
 
-// A Review is the review of one project. Paths are relative to the project and
-// use "/".
+// The paths in a Review are relative to the project and use "/".
 type Review struct {
-	// Working means that Claude works, so the review is read-only.
+	// Working means that the agent works, so the review is read-only.
 	Working bool
 
-	// These are exported only for the review file, like the fields below.
+	// Only JSON needs these names to begin with a capital letter.
 	Files  map[string]*file
 	LastID int
 }
 
 type file struct {
-	Reviewing bool         // Claude edits the file, or it has open changes
-	Created   bool         // the file did not exist before the review
+	Reviewing bool // the agent edits the file, or it has open changes
+	Created   bool
 	Current   []string     // the file as rv last read it
 	Changes   []OpenChange // in line order
 	Comments  []*comment
 	Decisions []*decision
 }
 
-// An OpenChange is a change that the user has not accepted, edited or reverted.
-// Its lines in the file are from Start to End, counted from 0. End is the first
-// line after the change. If Claude only deleted lines, Start and End are equal.
+// An OpenChange is a change that still needs a decision of the user. Its lines
+// in the file are from Start to End, counted from 0. End is the first line
+// after the change. If the agent only deleted lines, Start and End are equal.
 type OpenChange struct {
 	ID         int
 	Start, End int
 	Old, New   []string
-	Reason     string // why the user reverts the change
+	Reason     string
 }
 
 // A Comment belongs to the lines from Start to End, counted from 0. End is the
@@ -48,23 +47,26 @@ type Comment struct {
 
 type comment struct {
 	Comment
-	Code []string // the commented lines
+	Code []string
 }
 
-// decision is a change that is not open any more, but that Claude has not
-// heard about. Which text is there now says what the user decided.
+// decision is a change that the user decided about, and that the agent does not
+// know about yet. The text that is there now shows what the user decided.
 type decision struct {
-	Start, End       int      // lines in the file now
-	Old, Claude, Now []string // the text before Claude's change, Claude's text, and the text now
-	Reason           string   // why the user reverted the change
-	Removed          bool     // the user deleted a new file, which can be empty
+	Start, End      int      // lines in the file now
+	Old, Agent, Now []string // the text before the agent's change, the agent's text, and the text now
+	Reason          string
+	Removed         bool // the user deleted a new file, which can be empty
 }
 
-func (d *decision) accepted() bool { return slices.Equal(d.Now, d.Claude) && !d.Removed }
+// accepted reports whether the agent's text is still there.
+func (d *decision) accepted() bool { return slices.Equal(d.Now, d.Agent) && !d.Removed }
+
+// reverted reports whether the old text is back.
 func (d *decision) reverted() bool { return slices.Equal(d.Now, d.Old) || d.Removed }
 
-// A Replacement is what the editor must do for a revert: replace the lines
-// from Start to End, or delete the file.
+// A Replacement puts old text back: it replaces the lines from Start to End, or
+// deletes the file.
 type Replacement struct {
 	Path       string
 	Delete     bool
@@ -85,11 +87,11 @@ func (r *Review) Paths() []string {
 // Has reports whether a file is in the review.
 func (r *Review) Has(path string) bool { return r.Files[path] != nil }
 
-// Remove forgets a file, because it cannot be reviewed.
+// Remove removes a file from the review.
 func (r *Review) Remove(path string) { delete(r.Files, path) }
 
-// File returns the open changes and the comments of a file, and whether Claude
-// created it.
+// File returns the open changes and the comments of a file, and whether the
+// agent created it.
 func (r *Review) File(path string) (changes []OpenChange, comments []Comment, created bool) {
 	f := r.Files[path]
 	if f == nil {
@@ -110,8 +112,9 @@ func (f *file) original() []string {
 	return text
 }
 
-// BeforeEdit records a file just before Claude edits it. If the file is already
-// under review, it does nothing. text is nil if the file does not exist.
+// BeforeEdit records a file just before the agent edits it. If the file is
+// already under review, it does nothing. text is nil if the file does not
+// exist.
 func (r *Review) BeforeEdit(path string, text []byte) {
 	f := r.Files[path]
 	switch {
@@ -126,15 +129,15 @@ func (r *Review) BeforeEdit(path string, text []byte) {
 	r.Files[path] = f
 }
 
-// Stopped compares a file with its original after Claude stopped. text is nil
-// if the file does not exist.
+// Stopped compares a file with its original after the agent stopped. text is
+// nil if the file does not exist.
 func (r *Review) Stopped(path string, text []byte) {
 	f := r.Files[path]
 	if f == nil {
 		return
 	}
 	original, post := f.original(), Lines(text)
-	edits := Changes(f.Current, post) // Claude's edits in this turn
+	edits := Changes(f.Current, post) // the agent's edits in this turn
 	for _, d := range f.Decisions {
 		d.Start, d.End = move(d.Start, d.End, edits)
 	}
@@ -164,9 +167,10 @@ func (r *Review) Stopped(path string, text []byte) {
 // Saved updates the review after the user saved or deleted a file. text is nil
 // if the file does not exist any more.
 //
-// The user's edits are not in the review. A change is reverted if its old text
-// is back, and accepted if the user edited its lines in another way. All other
-// changes stay, and move to their new lines.
+// The user's edits are not in the review. If the old text of a change is back,
+// the user reverted it. If the user edited its lines in a different way, the
+// change is not open any more. All other changes stay, and move to their new
+// lines.
 func (r *Review) Saved(path string, text []byte) {
 	f := r.Files[path]
 	if f == nil {
@@ -177,7 +181,7 @@ func (r *Review) Saved(path string, text []byte) {
 	removedNew := f.Created && text == nil
 
 	for _, d := range f.Decisions {
-		d.Start, d.End = follow(d.Start, d.End, edits, post, d.Old, d.Claude)
+		d.Start, d.End = follow(d.Start, d.End, edits, post, d.Old, d.Agent)
 		d.Now = post[d.Start:d.End]
 	}
 	for _, c := range f.Comments {
@@ -185,7 +189,7 @@ func (r *Review) Saved(path string, text []byte) {
 		c.Code = post[c.Start:c.End]
 	}
 	var open []OpenChange
-	last := 0 // the end of the change before
+	last := 0 // the end of the previous change
 	for _, c := range f.Changes {
 		start, end := follow(c.Start, c.End, edits, post, c.Old)
 		c.Start, c.End = max(start, last), max(end, last)
@@ -196,7 +200,7 @@ func (r *Review) Saved(path string, text []byte) {
 			continue
 		}
 		f.Decisions = append(f.Decisions, &decision{
-			Start: c.Start, End: c.End, Old: c.Old, Claude: c.New, Now: now,
+			Start: c.Start, End: c.End, Old: c.Old, Agent: c.New, Now: now,
 			Reason: c.Reason, Removed: removedNew,
 		})
 	}
@@ -205,8 +209,8 @@ func (r *Review) Saved(path string, text []byte) {
 }
 
 // userEdits compares the file in memory with the saved file. If the save only
-// reverts one change, or undoes a revert, the edit is known. A comparison could
-// find another place for it if the file has identical lines.
+// reverts one change, or undoes a revert, the edit is known. If the file has
+// equal lines, a comparison could find a different place for it.
 func (f *file) userEdits(post []string) []Change {
 	only := func(start, end int, text []string) bool {
 		return slices.Equal(post, splice(f.Current, start, end, text))
@@ -217,14 +221,14 @@ func (f *file) userEdits(post []string) []Change {
 		}
 	}
 	for _, d := range f.Decisions {
-		if d.reverted() && only(d.Start, d.End, d.Claude) {
-			return []Change{{d.Start, d.End, d.Start, d.Start + len(d.Claude)}}
+		if d.reverted() && only(d.Start, d.End, d.Agent) {
+			return []Change{{d.Start, d.End, d.Start, d.Start + len(d.Agent)}}
 		}
 	}
 	return Changes(f.Current, post)
 }
 
-// Accept removes a change from the review, because Claude's text is correct. It
+// Accept removes a change from the review, and the agent's text stays. It
 // returns the file of the change, and whether the change exists.
 func (r *Review) Accept(id int) (path string, ok bool) {
 	path, i := r.find(id)
@@ -234,14 +238,13 @@ func (r *Review) Accept(id int) (path string, ok bool) {
 	f := r.Files[path]
 	c := f.Changes[i]
 	f.Changes = slices.Delete(f.Changes, i, i+1)
-	f.Decisions = append(f.Decisions, &decision{Start: c.Start, End: c.End, Old: c.Old, Claude: c.New, Now: c.New})
+	f.Decisions = append(f.Decisions, &decision{Start: c.Start, End: c.End, Old: c.Old, Agent: c.New, Now: c.New})
 	r.finish(path)
 	return path, true
 }
 
-// Revert returns what the editor must do to put the old text back. The change
-// stays in the review until the editor has saved the file. Revert reports
-// whether the change exists.
+// Revert returns how to put the old text back, and whether the change exists.
+// The change stays in the review until Saved gets the old text.
 func (r *Review) Revert(id int, reason string) (Replacement, bool) {
 	path, i := r.find(id)
 	if i < 0 {
@@ -259,8 +262,7 @@ func (r *Review) Revert(id int, reason string) (Replacement, bool) {
 	}, true
 }
 
-// Comment adds a comment to the lines from start to end. If these lines
-// already have a comment, the text replaces it. An empty text deletes it. The
+// Comment adds, changes or deletes a comment. An empty text deletes it. The
 // file does not have to be in the review.
 func (r *Review) Comment(path string, content []byte, start, end int, text string) error {
 	f := r.Files[path]
@@ -290,8 +292,8 @@ func (r *Review) Comment(path string, content []byte, start, end int, text strin
 	return nil
 }
 
-// Received removes all comments and decisions, because Claude has them now and
-// starts to work.
+// Received removes the comments and decisions that the agent has now, and
+// closes the review.
 func (r *Review) Received() {
 	r.Working = true
 	for path, f := range r.Files {
@@ -300,7 +302,8 @@ func (r *Review) Received() {
 	}
 }
 
-// find returns the file of an open change and its index there, or -1.
+// find returns the file of an open change and its index there. If the change
+// does not exist, the index is -1.
 func (r *Review) find(id int) (path string, i int) {
 	for path, f := range r.Files {
 		for i, c := range f.Changes {
@@ -312,7 +315,7 @@ func (r *Review) find(id int) (path string, i int) {
 	return "", -1
 }
 
-// finish ends the review of a file without open changes.
+// finish ends the review of a file if it has no open changes.
 func (r *Review) finish(path string) {
 	f := r.Files[path]
 	if len(f.Changes) == 0 {
@@ -321,7 +324,7 @@ func (r *Review) finish(path string) {
 	r.prune(path)
 }
 
-// prune forgets a file that has nothing left for the user or for Claude.
+// prune removes a file from the review if nothing is left in it.
 func (r *Review) prune(path string) {
 	f := r.Files[path]
 	if !f.Reviewing && len(f.Comments) == 0 && len(f.Decisions) == 0 {

@@ -24,6 +24,7 @@ func uriToPath(uri string) (string, error) {
 	return filepath.FromSlash(path), nil
 }
 
+// pathToURI returns the file URI of a path.
 func pathToURI(path string) string {
 	path = filepath.ToSlash(path)
 	if !strings.HasPrefix(path, "/") {
@@ -48,6 +49,7 @@ func relative(root, path string) string {
 	return below(root, path)
 }
 
+// below returns the path relative to root, or "" if it is not in root.
 func below(root, path string) string {
 	rel, err := filepath.Rel(root, path)
 	if err != nil || !filepath.IsLocal(rel) {

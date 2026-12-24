@@ -1,57 +1,42 @@
 # rv
 
-rv is a code review tool for the edits of Claude Code.
+rv is a code review tool for the edits of a coding agent. It works with Claude Code.
 
-Claude edits your files and does not ask first. When Claude stops, your editor shows the edits as a review. You accept, revert or edit each change, and you write comments. Claude gets all your feedback at the same time.
-
-You also need a plugin for your editor. At this time, there is one for Neovim: rv-plugin.nvim.
+The agent edits your files and does not ask first. When the agent stops, your editor shows the edits as a review.
 
 ## Install
 
-You need Go 1.27.5 or later.
-
-1. Build the program into a folder that is in your `PATH`:
+1. Build the program into a folder that is in your `PATH`, for example:
 
    ```sh
    go build -o ~/.local/bin/rv ./cmd/rv
    ```
 
-2. Add these settings to `~/.claude/settings.json`:
+2. Add the settings in [hook/settings.json](hook/settings.json) to `~/.claude/settings.json`.
+3. On Windows, change the permission rule to `Read(~/AppData/Local/rv/**)`. This rule lets the agent read your feedback.
+4. Run `rv check` in the folder of your project. It shows the settings that are missing.
+5. Install an rv plugin for your editor.
 
-   ```json
-   {
-     "permissions": { "allow": ["Read(~/.local/state/rv/**)"] },
-     "hooks": {
-       "PreToolUse": [
-         { "matcher": "Edit|Write",
-           "hooks": [{ "type": "command", "command": "rv", "args": ["hook"] }] }
-       ],
-       "Stop": [
-         { "hooks": [{ "type": "command", "command": "rv", "args": ["hook"],
-                       "asyncRewake": true, "timeout": 86400 }] }
-       ],
-       "SessionStart": [{ "hooks": [{ "type": "command", "command": "rv", "args": ["hook"] }] }],
-       "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "rv", "args": ["hook"] }] }],
-       "Interrupt": [{ "hooks": [{ "type": "command", "command": "rv", "args": ["hook"] }] }],
-       "StopFailure": [{ "hooks": [{ "type": "command", "command": "rv", "args": ["hook"] }] }],
-       "SessionEnd": [{ "hooks": [{ "type": "command", "command": "rv", "args": ["hook"] }] }]
-     }
-   }
-   ```
+## The review
 
-   The permission rule lets Claude read your feedback. On Windows, use `Read(~/AppData/Local/rv/**)`. We did not test rv on Windows.
+Decide on each change:
 
-3. Run `rv check` in the folder of your project. It shows the settings that are missing.
+- If the change is correct, accept it.
+- If you do not want the change, revert it. The old text comes back. You can give the agent a reason.
+- If you want a different text, edit the agent's lines and save the file. Your version is then the correct one.
 
-## Limits
+**CAUTION:** If the agent created the file, a revert deletes it.
 
-- The review contains only the edits that Claude makes with its tools Edit and Write. It does not contain changes from commands, for example `rm`.
-- Only one editor at a time can have the review of a project.
+You can also write a comment on lines in all files of the project.
+
+The agent gets your feedback when you submit, or with your next prompt. A submit starts the agent only if there is a comment or a reverted change. Changes without a decision stay in the review.
+
+While the agent works, you cannot change the review.
+
+The review contains only the edits that the agent makes with its edit tools. If the agent changes a file with a command, for example `rm`, the review does not show it.
 
 ## Development
 
-The editor starts `rv serve`, which holds the review. Claude Code starts `rv hook` for each event, and `rv hook` sends the event to `rv serve`.
-
-To write a plugin for a different editor, read [serve/protocol.go](serve/protocol.go). The rules of the review stay in rv. The plugin only shows the review and sends the decisions of the user.
+To write a plugin for an editor, read [serve/protocol.go](serve/protocol.go).
 
 Run the tests with `go test ./...`.

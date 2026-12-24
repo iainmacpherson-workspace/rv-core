@@ -11,34 +11,36 @@ import (
 	"rv/review"
 )
 
-// session plays Claude, the user and the disk for one file.
+// session plays the agent, the user and the disk for one file.
 type session struct {
 	t    *testing.T
 	r    *review.Review
-	text string // the file on disk, without line endings changed
+	text string // the file on disk, with its own line endings
 }
 
 const path = "f.txt"
 
-// edited returns a session in which Claude changed the file.
+// edited returns a session in which the agent changed the file.
 func edited(t *testing.T, before, after string) *session {
 	s := &session{t, review.New(), before}
-	s.claude(after)
+	s.agentWrites(after)
 	return s
 }
 
-func (s *session) claude(after string) {
+// agentWrites plays one turn in which the agent writes the file.
+func (s *session) agentWrites(after string) {
 	s.r.BeforeEdit(path, []byte(s.text))
 	s.text = after
 	s.r.Stopped(path, []byte(after))
 }
 
+// save plays the user, who saves a new text.
 func (s *session) save(text string) {
 	s.text = text
 	s.r.Saved(path, []byte(text))
 }
 
-// change finds the open change that has a line in its old or new text.
+// change returns the open change with this line in its old or new text.
 func (s *session) change(line string) review.OpenChange {
 	s.t.Helper()
 	changes, _, _ := s.r.File(path)
@@ -51,11 +53,13 @@ func (s *session) change(line string) review.OpenChange {
 	panic("unreachable")
 }
 
+// accept accepts the change with this line.
 func (s *session) accept(line string) {
 	s.t.Helper()
 	s.r.Accept(s.change(line).ID)
 }
 
+// revert reverts the change with this line.
 func (s *session) revert(line, reason string) {
 	s.t.Helper()
 	s.revertID(s.change(line).ID, reason)
@@ -68,7 +72,7 @@ func (s *session) revertID(id int, reason string) {
 	s.save(strings.Join(slices.Concat(lines[:rep.Start], rep.Lines, lines[rep.End:]), ""))
 }
 
-// view shows the review like a diff: "-" is old text, "+" is Claude's text.
+// view shows the review like a diff: "-" is old text, "+" is the agent's text.
 func (s *session) view() string {
 	var b strings.Builder
 	lines := split(s.text)
@@ -91,6 +95,7 @@ func (s *session) view() string {
 	return b.String()
 }
 
+// wantView compares the review with the wanted view.
 func (s *session) wantView(want string) {
 	s.t.Helper()
 	if got := s.view(); got != want {
@@ -98,7 +103,7 @@ func (s *session) wantView(want string) {
 	}
 }
 
-// feedback shows what Claude gets, one line for each element: the kind, the
+// feedback shows what the agent gets, one line for each element: the kind, the
 // lines, the changed lines of the diff, and what the user wrote.
 func (s *session) feedback() []string {
 	s.t.Helper()
@@ -141,6 +146,7 @@ func (s *session) feedback() []string {
 	return all
 }
 
+// wantFeedback compares the feedback with the wanted elements.
 func (s *session) wantFeedback(want ...string) {
 	s.t.Helper()
 	if got := s.feedback(); !slices.Equal(got, want) {
@@ -148,8 +154,10 @@ func (s *session) wantFeedback(want ...string) {
 	}
 }
 
+// split returns the lines of a text.
 func split(text string) []string { return slices.Collect(strings.Lines(text)) }
 
+// TestWhatIsAChange checks which lines belong to a change.
 func TestWhatIsAChange(t *testing.T) {
 	tests := []struct{ name, before, after, want string }{
 		{"changed line", "a\nb\nc\n", "a\nB\nc\n", " a\n-b\n+B\n c\n"},
@@ -168,11 +176,11 @@ func TestWhatIsAChange(t *testing.T) {
 	}
 }
 
-// The user's own edits do not appear in the review, and do not decide about a
-// change unless they are in its lines.
+// TestUserEditsAFile checks that the user's own edits do not appear in the
+// review. They decide about a change only if they are in its lines.
 func TestUserEditsAFile(t *testing.T) {
 	const before, after = "a\nb\nc\nd\ne\n", "a\nb\nC\nd\ne\n"
-	tests := []struct{ name, before, claude, user, want string }{
+	tests := []struct{ name, before, agent, user, want string }{
 		{"no edit", before, after, after, " a\n b\n-c\n+C\n d\n e\n"},
 		{"line above", before, after, "a\nB\nC\nd\ne\n", " a\n B\n-c\n+C\n d\n e\n"},
 		{"line below", before, after, "a\nb\nC\nD\ne\n", " a\n b\n-c\n+C\n D\n e\n"},
@@ -194,13 +202,14 @@ func TestUserEditsAFile(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := edited(t, tt.before, tt.claude)
+			s := edited(t, tt.before, tt.agent)
 			s.save(tt.user)
 			s.wantView(tt.want)
 		})
 	}
 }
 
+// TestFeedback checks the feedback for each kind of decision.
 func TestFeedback(t *testing.T) {
 	s := edited(t, "a\nb\nc\nd\ne\nf\ng\nh\ni\n", "a\nB\nc\nD\ne\nF\ng\nH\ni\n")
 	s.accept("B")
@@ -224,6 +233,8 @@ func TestFeedback(t *testing.T) {
 	s.wantFeedback(`open 9`)
 }
 
+// TestFeedbackAfterMoreEdits checks decisions on lines that the user edits
+// again.
 func TestFeedbackAfterMoreEdits(t *testing.T) {
 	tests := []struct {
 		name string
@@ -248,6 +259,8 @@ func TestFeedbackAfterMoreEdits(t *testing.T) {
 	}
 }
 
+// TestUndoOfARevertWithoutOldText checks the undo for changes that only add or
+// only delete lines.
 func TestUndoOfARevertWithoutOldText(t *testing.T) {
 	added := edited(t, "a\nc\n", "a\nB\nc\n")
 	added.revert("B", "x")
@@ -262,7 +275,8 @@ func TestUndoOfARevertWithoutOldText(t *testing.T) {
 	deleted.wantFeedback(`accepted 1`)
 }
 
-// The text comes back at its place, also if it could belong to an equal line.
+// TestUndoOfARevertWithEqualLines checks that the text comes back at its place,
+// even if it could belong to an equal line.
 func TestUndoOfARevertWithEqualLines(t *testing.T) {
 	s := edited(t, "b\na\na\n", "c\nb\nb\na\n")
 	s.revert("a", "")
@@ -270,21 +284,23 @@ func TestUndoOfARevertWithEqualLines(t *testing.T) {
 	s.wantFeedback("open 1-2", "accepted 3")
 }
 
-func TestClaudeWorksAgain(t *testing.T) {
+// TestAgentWorksAgain checks the open changes after a second turn of the agent.
+func TestAgentWorksAgain(t *testing.T) {
 	s := edited(t, "a\nb\nc\n", "A\nb\nc\n")
-	s.claude("A\nb\nC\n")
-	s.claude("AA\nb\nC\n") // still compared with the first text
+	s.agentWrites("A\nb\nC\n")
+	s.agentWrites("AA\nb\nC\n") // still compared with the first text
 	s.wantView("-a\n+AA\n b\n-c\n+C\n")
 
 	s.accept("AA")
-	s.claude("AAA\nb\nC\n") // an accepted text is the new start
+	s.agentWrites("AAA\nb\nC\n") // an accepted text is the new start
 	s.wantView("-AA\n+AAA\n b\n-c\n+C\n")
 
-	s.claude("AA\nb\nc\n")
+	s.agentWrites("AA\nb\nc\n")
 	s.wantView(" AA\n b\n c\n")
 }
 
-// The old lines come back in their order, also if nothing is left between them.
+// TestRevertOfTwoDeletions checks that the old lines come back in their order,
+// even if nothing is left between them.
 func TestRevertOfTwoDeletions(t *testing.T) {
 	s := edited(t, "a\nb\nc\nd\ne\n", "a\nc\ne\n")
 	s.save("a\ne\n")
@@ -293,17 +309,20 @@ func TestRevertOfTwoDeletions(t *testing.T) {
 	s.wantView(" a\n b\n d\n e\n")
 }
 
-// Between a review and Claude's next edit, a file can change without rv, for
-// example if the user switches to another branch.
+// TestFileChangesAfterItsReview checks a file that changes without rv before
+// the agent's next edit, for example because the user switches to another
+// branch.
 func TestFileChangesAfterItsReview(t *testing.T) {
 	s := edited(t, "a\nb\n", "A\nb\n")
 	s.accept("A")
 	s.text = "new\nA\nb\n"
-	s.claude("new\nA\nB\n")
+	s.agentWrites("new\nA\nB\n")
 	s.wantView(" new\n A\n-b\n+B\n")
 	s.wantFeedback(`accepted 2`, `open 3`)
 }
 
+// TestComments checks new, changed and deleted comments, and their lines after
+// an edit.
 func TestComments(t *testing.T) {
 	s := edited(t, "a\nb\nc\nd\n", "a\nb\nC\nd\n")
 	want := func(want ...review.Comment) {
@@ -326,13 +345,13 @@ func TestComments(t *testing.T) {
 	s.save("new\na\nb\nC\nd\n") // moves with its lines
 	s.save("new\na\nB\nC\nd\n") // stays if the user edits them
 	want(review.Comment{Start: 2, End: 4, Text: "two, changed"})
-	s.claude("x\nnew\na\nB\nC\nd\n")
+	s.agentWrites("x\nnew\na\nB\nC\nd\n")
 	want(review.Comment{Start: 3, End: 5, Text: "two, changed"})
 }
 
-// With many identical lines there is more than one way to compare two texts.
-// Each action must still decide about one change, and reverts must give the old
-// text back.
+// TestRandomDecisions checks texts with many equal lines, because there is more
+// than one way to compare them. Each action must still decide about one change,
+// and reverts must give the old text back.
 func TestRandomDecisions(t *testing.T) {
 	for seed := range uint64(20000) {
 		rnd := rand.New(rand.NewPCG(seed, 0))

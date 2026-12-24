@@ -13,31 +13,31 @@ const (
 	after  = "ONE\ntwo\nTHREE\nfour\nFIVE\nsix\nSEVEN\n"
 )
 
-// reviewing returns a project in which Claude has made four changes to a.txt.
-func reviewing(t *testing.T) (*project, *editor, *claude, *hookRun) {
+// reviewing returns a project in which the agent changed a.txt.
+func reviewing(t *testing.T) (*project, *editor, *agent, *hookRun) {
 	t.Helper()
 	p := newProject(t, map[string]string{"a.txt": before})
-	e, c := p.open(), p.claude()
-	c.start("SessionStart", nil).wait(0)
-	c.prompt()
-	c.edits("a.txt", after)
-	return p, e, c, c.finishes(e)
+	e, a := p.open(), p.agent()
+	a.start("SessionStart", nil).wait(0)
+	a.prompt()
+	a.edits("a.txt", after)
+	return p, e, a, a.finishes(e)
 }
 
-// A review from the first prompt until no changes are left.
+// TestReview plays a review from the first prompt until no changes are left.
 func TestReview(t *testing.T) {
 	p := newProject(t, map[string]string{"a.txt": before})
-	e, c := p.open(), p.claude()
+	e, a := p.open(), p.agent()
 
-	if text := c.start("SessionStart", nil).wait(0); text == "" {
-		t.Error("Claude is not told about the review")
+	if text := a.start("SessionStart", nil).wait(0); text == "" {
+		t.Error("the agent does not know about the review")
 	}
-	if text := c.prompt(); text != "" {
+	if text := a.prompt(); text != "" {
 		t.Errorf("the first prompt has the text %q", text)
 	}
-	c.edits("a.txt", "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n")
-	c.edits("a.txt", after)
-	hook := c.finishes(e)
+	a.edits("a.txt", "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n")
+	a.edits("a.txt", after)
+	hook := a.finishes(e)
 	e.wantFiles("a.txt")
 	e.wantView("a.txt", "-one\n+ONE\n two\n-three\n+THREE\n four\n-five\n+FIVE\n six\n-seven\n+SEVEN\n")
 
@@ -48,7 +48,7 @@ func TestReview(t *testing.T) {
 	e.wantView("a.txt", " ONE\n two\n three\n four\n Five\n six\n# Why not this one?\n-seven\n+SEVEN\n")
 
 	e.submits(true)
-	c.wantFeedback(hook.wait(2),
+	a.wantFeedback(hook.wait(2),
 		"a.txt:1 accepted",
 		"a.txt:3 reverted no capitals",
 		"a.txt:5 edited",
@@ -56,47 +56,49 @@ func TestReview(t *testing.T) {
 		"a.txt:7 open",
 	)
 
-	// Claude Code sends this event for the wake too. Claude has everything.
-	if text := c.prompt(); text != "" {
-		t.Errorf("Claude gets the feedback twice: %q", text)
+	// The agent also sends this event when it wakes. It already has everything.
+	if text := a.prompt(); text != "" {
+		t.Errorf("the agent gets the feedback twice: %q", text)
 	}
-	c.edits("a.txt", "ONE\ntwo\nthree\nfour\nFive\nsix\nseven!\n")
-	c.finishes(e)
+	a.edits("a.txt", "ONE\ntwo\nthree\nfour\nFive\nsix\nseven!\n")
+	a.finishes(e)
 	e.wantView("a.txt", " ONE\n two\n three\n four\n Five\n six\n-seven\n+seven!\n")
 	e.accepts("a.txt", "seven!")
 	e.wantFiles()
 	p.wantFile("a.txt", "ONE\ntwo\nthree\nfour\nFive\nsix\nseven!\n")
 }
 
-// Accepted changes are no reason to wake Claude, but a later submit must still
-// be able to do it.
-func TestSubmitWakesClaudeOnlyIfThereIsWork(t *testing.T) {
-	_, e, c, hook := reviewing(t)
+// TestSubmitWakesAgentOnlyIfThereIsWork checks a submit with only accepted
+// changes, and a later submit.
+func TestSubmitWakesAgentOnlyIfThereIsWork(t *testing.T) {
+	_, e, a, hook := reviewing(t)
 	e.accepts("a.txt", "ONE")
 	e.submits(false)
 	e.reverts("a.txt", "THREE", "")
 	e.submits(true)
-	c.wantFeedback(hook.wait(2), "a.txt:1 accepted", "a.txt:3 reverted", "a.txt:5 open", "a.txt:7 open")
+	a.wantFeedback(hook.wait(2), "a.txt:1 accepted", "a.txt:3 reverted", "a.txt:5 open", "a.txt:7 open")
 }
 
-// A prompt sends the same feedback as a submit. Then the review is empty.
+// TestPromptSendsTheFeedback checks that a prompt sends the same feedback as a
+// submit.
 func TestPromptSendsTheFeedback(t *testing.T) {
-	_, e, c, hook := reviewing(t)
+	_, e, a, hook := reviewing(t)
 	e.reverts("a.txt", "ONE", "")
 	for _, text := range []string{"THREE", "FIVE", "SEVEN"} {
 		e.accepts("a.txt", text)
 	}
 	e.comments("a.txt", 2, "Rename this.")
 	e.wantFiles("a.txt") // it has no changes, but a comment
-	text := c.prompt()
+	text := a.prompt()
 	hook.wantQuiet()
-	c.wantFeedback(text, "a.txt:1 reverted", "a.txt:2 comment Rename this.", "a.txt:3 accepted", "a.txt:5 accepted", "a.txt:7 accepted")
+	a.wantFeedback(text, "a.txt:1 reverted", "a.txt:2 comment Rename this.", "a.txt:3 accepted", "a.txt:5 accepted", "a.txt:7 accepted")
 	e.sync()
 	e.wantFiles()
 	e.wantView("a.txt", " one\n two\n THREE\n four\n FIVE\n six\n SEVEN\n")
 }
 
-// A comment stays if the user deletes its lines, and can then still be deleted.
+// TestCommentOnDeletedLines checks that a comment stays if the user deletes its
+// lines.
 func TestCommentOnDeletedLines(t *testing.T) {
 	_, e, _, _ := reviewing(t)
 	e.comments("a.txt", 2, "Rename this.")
@@ -107,13 +109,14 @@ func TestCommentOnDeletedLines(t *testing.T) {
 	}
 	e.must("rv/comment", fields{"uri": e.uri("a.txt"), "range": left[0].Range, "text": ""})
 	if left := e.files["a.txt"].Comments; len(left) != 0 {
-		t.Errorf("the comments %v are not deleted", left)
+		t.Errorf("the comments %v are still there", left)
 	}
 }
 
-// The user can comment on every file of the project, also without open changes.
+// TestCommentOutsideTheChanges checks comments on lines and files without open
+// changes.
 func TestCommentOutsideTheChanges(t *testing.T) {
-	p, e, c, hook := reviewing(t)
+	p, e, a, hook := reviewing(t)
 	for _, text := range []string{"ONE", "THREE", "FIVE", "SEVEN"} {
 		e.accepts("a.txt", text)
 	}
@@ -122,46 +125,49 @@ func TestCommentOutsideTheChanges(t *testing.T) {
 	e.comments("other.txt", 2, "This too.")
 	e.wantView("other.txt", " x\n y\n# This too.\n")
 	e.submits(true)
-	c.wantFeedback(hook.wait(2),
+	a.wantFeedback(hook.wait(2),
 		"a.txt:1 comment Why?", "a.txt:1 accepted", "a.txt:3 accepted", "a.txt:5 accepted", "a.txt:7 accepted",
 		"other.txt:2 comment This too.",
 	)
-	c.finishes(e)
+	a.finishes(e)
 	e.wantFiles()
 }
 
-// Only the hook of the last turn waits.
+// TestNextTurnEndsTheOldHook checks that only the hook of the last turn waits.
 func TestNextTurnEndsTheOldHook(t *testing.T) {
-	_, e, c, first := reviewing(t)
-	c.edits("a.txt", after+"eight\n")
-	second := c.finishes(e)
+	_, e, a, first := reviewing(t)
+	a.edits("a.txt", after+"eight\n")
+	second := a.finishes(e)
 	first.wantQuiet()
 	e.comments("a.txt", 1, "Why?")
 	e.submits(true)
 	second.wait(2)
 }
 
-func TestReviewIsReadOnlyWhileClaudeWorks(t *testing.T) {
-	_, e, c, _ := reviewing(t)
+// TestReviewIsReadOnlyWhileAgentWorks checks that the user cannot decide
+// before the agent stops.
+func TestReviewIsReadOnlyWhileAgentWorks(t *testing.T) {
+	_, e, a, _ := reviewing(t)
 	id := e.change("a.txt", "ONE")
-	c.prompt()
+	a.prompt()
 	e.sync()
 	if !e.status.Working {
-		t.Error("the editor does not know that Claude works")
+		t.Error("the editor does not know that the agent works")
 	}
 	if _, err := e.request("rv/accept", fields{"id": id}); err == nil {
-		t.Error("the user can accept a change while Claude works")
+		t.Error("the user can accept a change while the agent works")
 	}
-	c.finishes(e)
+	a.finishes(e)
 	e.accepts("a.txt", "ONE")
 
-	// An edit without a prompt also means that Claude works.
-	c.edits("a.txt", after)
+	// An edit without a prompt also means that the agent works.
+	a.edits("a.txt", after)
 	if e.sync(); !e.status.Working {
-		t.Error("the review is open while Claude edits")
+		t.Error("the review is open while the agent edits")
 	}
 }
 
+// TestWhenTheReviewOpens checks the events that end the work of the agent.
 func TestWhenTheReviewOpens(t *testing.T) {
 	task := func(kind string) fields {
 		return fields{"background_tasks": []fields{{"id": "1", "type": kind, "status": "running"}}}
@@ -180,10 +186,10 @@ func TestWhenTheReviewOpens(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			p := newProject(t, map[string]string{"a.txt": before})
-			e, c := p.open(), p.claude()
-			c.prompt()
-			c.edits("a.txt", after)
-			hook := c.start(tt.event, tt.extra)
+			e, a := p.open(), p.agent()
+			a.prompt()
+			a.edits("a.txt", after)
+			hook := a.start(tt.event, tt.extra)
 			if !tt.open {
 				hook.wantQuiet()
 				if e.sync(); !e.status.Working {
@@ -197,15 +203,16 @@ func TestWhenTheReviewOpens(t *testing.T) {
 	}
 }
 
+// TestNewFile checks the review of files that the agent created.
 func TestNewFile(t *testing.T) {
 	p := newProject(t, map[string]string{"old.txt": ""})
-	e, c := p.open(), p.claude()
-	c.edits("old.txt", "x\n")
-	c.edits("keep.txt", "a\n")
-	c.edits("drop.txt", "b\n")
-	c.edits("empty.txt", "")
-	c.edits("shared.txt", "c\n")
-	c.finishes(e)
+	e, a := p.open(), p.agent()
+	a.edits("old.txt", "x\n")
+	a.edits("keep.txt", "a\n")
+	a.edits("drop.txt", "b\n")
+	a.edits("empty.txt", "")
+	a.edits("shared.txt", "c\n")
+	a.finishes(e)
 	e.wantFiles("drop.txt", "empty.txt", "keep.txt", "old.txt", "shared.txt")
 	if e.files["old.txt"].Created || !e.files["empty.txt"].Created {
 		t.Error("rv does not tell new files from old ones")
@@ -219,19 +226,20 @@ func TestNewFile(t *testing.T) {
 	e.wantFiles()
 	p.wantFile("old.txt", "")
 	p.wantFile("keep.txt", "a\n")
-	p.wantFile("shared.txt", "mine\n") // only Claude's lines are gone
+	p.wantFile("shared.txt", "mine\n") // only the agent's lines are gone
 	for _, name := range []string{"drop.txt", "empty.txt"} {
 		if _, err := os.Stat(p.path(name)); !os.IsNotExist(err) {
 			t.Errorf("%s still exists after the revert (%v)", name, err)
 		}
 	}
-	c.wantFeedback(c.prompt(), "drop.txt:0 reverted not needed", "empty.txt:0 reverted", "keep.txt:1 accepted", "old.txt:0 reverted", "shared.txt:1 reverted")
+	a.wantFeedback(a.prompt(), "drop.txt:0 reverted not needed", "empty.txt:0 reverted", "keep.txt:1 accepted", "old.txt:0 reverted", "shared.txt:1 reverted")
 }
 
-// The review survives if the editor closes and opens again.
+// TestEditorRestarts checks that the review survives if the editor closes and
+// opens again.
 func TestEditorRestarts(t *testing.T) {
 	t.Run("during a review", func(t *testing.T) {
-		p, e, c, _ := reviewing(t)
+		p, e, a, _ := reviewing(t)
 		e.reverts("a.txt", "SEVEN", "why?")
 		e.comments("a.txt", 2, "Rename this.")
 		e.quits()
@@ -239,18 +247,18 @@ func TestEditorRestarts(t *testing.T) {
 
 		e = p.open()
 		e.wantView("a.txt", "-one\n+ONE\n mine\n two\n# Rename this.\n-three\n+THREE\n four\n-five\n+FIVE\n six\n seven\n")
-		c.wantFeedback(c.prompt(), "a.txt:1 open", "a.txt:3 comment Rename this.", "a.txt:4 open", "a.txt:6 open", "a.txt:8 reverted why?")
+		a.wantFeedback(a.prompt(), "a.txt:1 open", "a.txt:3 comment Rename this.", "a.txt:4 open", "a.txt:6 open", "a.txt:8 reverted why?")
 
-		c.edits("a.txt", "ONE\nmine\ntwo\nTHREE\nfour\nFIVE\nsix\nseven\neight\n")
-		c.finishes(e)
+		a.edits("a.txt", "ONE\nmine\ntwo\nTHREE\nfour\nFIVE\nsix\nseven\neight\n")
+		a.finishes(e)
 		e.accepts("a.txt", "eight")
 		e.wantView("a.txt", "-one\n+ONE\n mine\n two\n-three\n+THREE\n four\n-five\n+FIVE\n six\n seven\n eight\n")
 	})
-	t.Run("while Claude works", func(t *testing.T) {
+	t.Run("while the agent works", func(t *testing.T) {
 		p := newProject(t, map[string]string{"a.txt": before})
-		e, c := p.open(), p.claude()
-		c.prompt()
-		c.edits("a.txt", before) // the hook ran, but the new text comes later
+		e, a := p.open(), p.agent()
+		a.prompt()
+		a.edits("a.txt", before) // the hook ran, but the new text comes later
 		e.quits()
 		p.write("a.txt", strings.Replace(before, "two", "TWO", 1))
 
@@ -259,63 +267,68 @@ func TestEditorRestarts(t *testing.T) {
 	})
 }
 
+// TestEditorEndsWhileAHookWaits checks that the hook ends with the editor.
 func TestEditorEndsWhileAHookWaits(t *testing.T) {
 	t.Run("normally", func(t *testing.T) {
-		_, e, c, hook := reviewing(t)
+		_, e, a, hook := reviewing(t)
 		e.quits()
 		hook.wantQuiet()
-		c.edits("a.txt", before)
+		a.edits("a.txt", before)
 	})
 	t.Run("without a goodbye", func(t *testing.T) {
-		p, e, c, hook := reviewing(t)
+		p, e, a, hook := reviewing(t)
 		e.cmd.Process.Kill()
 		e.cmd.Wait()
 		hook.wait(1)
 		if hook.stderr.Len() == 0 {
-			t.Error("the user is not told that the connection broke")
+			t.Error("the user does not see that the connection broke")
 		}
-		c.edits("a.txt", before)
+		a.edits("a.txt", before)
 		p.open()
 	})
 }
 
+// TestWithoutAnEditor checks that the hooks do nothing without an editor.
 func TestWithoutAnEditor(t *testing.T) {
-	c := newProject(t, map[string]string{"a.txt": before}).claude()
+	a := newProject(t, map[string]string{"a.txt": before}).agent()
 	for _, event := range []string{"SessionStart", "UserPromptSubmit", "Stop", "Interrupt", "SessionEnd"} {
-		c.start(event, nil).wantQuiet()
+		a.start(event, nil).wantQuiet()
 	}
-	c.edits("a.txt", after)
+	a.edits("a.txt", after)
 }
 
-// If the editor opens after the session started, Claude is told with the next
-// prompt, and only once.
+// TestEditorOpensDuringASession checks that rv explains the review to the agent
+// with the next prompt, and only once.
 func TestEditorOpensDuringASession(t *testing.T) {
 	p := newProject(t, map[string]string{"a.txt": before})
-	c := p.claude()
-	c.start("SessionStart", nil).wantQuiet()
+	a := p.agent()
+	a.start("SessionStart", nil).wantQuiet()
 	e := p.open()
-	if text := c.prompt(); text == "" {
-		t.Error("Claude is not told about the review")
+	if text := a.prompt(); text == "" {
+		t.Error("the agent does not know about the review")
 	}
-	c.finishes(e)
-	if text := c.prompt(); text != "" {
-		t.Errorf("Claude is told twice: %q", text)
+	a.finishes(e)
+	if text := a.prompt(); text != "" {
+		t.Errorf("rv explains the review twice: %q", text)
 	}
 }
 
-func TestClaudeCodeStartedInASubfolder(t *testing.T) {
+// TestAgentStartedInASubfolder checks that the hook finds the server of
+// the project.
+func TestAgentStartedInASubfolder(t *testing.T) {
 	p := newProject(t, map[string]string{"a.txt": before})
-	c := p.claude()
-	c.dir = filepath.Join(p.root, "sub", "folder")
-	if err := os.MkdirAll(c.dir, 0o755); err != nil {
+	a := p.agent()
+	a.dir = filepath.Join(p.root, "sub", "folder")
+	if err := os.MkdirAll(a.dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	e := p.open()
-	c.edits("sub/b.txt", "new\n")
-	c.finishes(e)
+	a.edits("sub/b.txt", "new\n")
+	a.finishes(e)
 	e.wantFiles("sub/b.txt")
 }
 
+// TestSecondEditor checks that only one editor has the review.
 func TestSecondEditor(t *testing.T) {
 	p, first, _, _ := reviewing(t)
 	if _, err := p.tryOpen(); err == nil {
@@ -325,25 +338,27 @@ func TestSecondEditor(t *testing.T) {
 	first.submits(false)
 }
 
+// TestFilesWithoutAReview checks files that rv cannot review, and files outside
+// the project.
 func TestFilesWithoutAReview(t *testing.T) {
 	p := newProject(t, map[string]string{"latin1.txt": "caf\xe9\n"})
-	e, c := p.open(), p.claude()
+	e, a := p.open(), p.agent()
 	memory := filepath.Join(t.TempDir(), "memory.md") // not in the project
-	c.start("PreToolUse", fields{"tool_input": fields{"file_path": memory}}).wantQuiet()
-	c.edits("latin1.txt", "th\xe9\n")
-	c.finishes(e)
+	a.start("PreToolUse", fields{"tool_input": fields{"file_path": memory}}).wantQuiet()
+	a.edits("latin1.txt", "th\xe9\n")
+	a.finishes(e)
 	e.wantFiles()
 	if got := e.status.NotReviewable; len(got) != 1 || e.name(got[0].URI) != "latin1.txt" || got[0].Reason == "" {
-		t.Errorf("the files that cannot be reviewed are %v, want latin1.txt", got)
+		t.Errorf("the files that rv cannot review are %v, want latin1.txt", got)
 	}
-	c.prompt()
+	a.prompt()
 	if e.sync(); len(e.status.NotReviewable) != 0 {
-		t.Error("the file is still reported in the next turn")
+		t.Error("rv still reports the file in the next turn")
 	}
 }
 
-// Every program on the computer can connect to the port, so rv only accepts
-// events with the token from the port file.
+// TestWrongToken checks that rv only accepts events with the token from the
+// port file, because every program on the computer can connect to the port.
 func TestWrongToken(t *testing.T) {
 	p := newProject(t, nil)
 	p.open()
@@ -357,7 +372,7 @@ func TestWrongToken(t *testing.T) {
 	port["Token"] = "wrong"
 	data, _ = json.Marshal(port)
 	os.WriteFile(files[0], data, 0o600)
-	if text := p.claude().start("SessionStart", nil).wait(1); text != "" {
+	if text := p.agent().start("SessionStart", nil).wait(1); text != "" {
 		t.Errorf("rv answered %q", text)
 	}
 }

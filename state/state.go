@@ -1,5 +1,5 @@
-// Package state holds the files of rv outside the project: the port file, the
-// review file and the feedback file. Each project has its own folder.
+// Package state holds the files of rv outside the project. Each project
+// has its own folder.
 package state
 
 import (
@@ -14,12 +14,10 @@ import (
 	"strings"
 )
 
-// A Port tells the hook how to reach the server of a project.
 type Port struct {
 	Addr, Token string
 }
 
-// A Dir is the state folder of one project.
 type Dir string
 
 // Of returns the state folder of a project, which must be an absolute path. The
@@ -29,7 +27,7 @@ func Of(project string) (Dir, error) {
 	if err != nil {
 		return "", err
 	}
-	// The editor and Claude Code can use different names for the same folder.
+	// A folder can have more than one name.
 	if real, err := filepath.EvalSymlinks(project); err == nil {
 		project = real
 	}
@@ -40,6 +38,7 @@ func Of(project string) (Dir, error) {
 	return Dir(filepath.Join(root, fmt.Sprintf("%s-%x", filepath.Base(project), hash[:6]))), nil
 }
 
+// root returns the folder with the state of all projects.
 func root() (string, error) {
 	if runtime.GOOS == "windows" {
 		dir, err := os.UserCacheDir() // %LocalAppData%
@@ -73,7 +72,10 @@ func Find(start string) (*Port, error) {
 	}
 }
 
-func (d Dir) portFile() string   { return filepath.Join(string(d), "port.json") }
+// portFile returns the path of the port file.
+func (d Dir) portFile() string { return filepath.Join(string(d), "port.json") }
+
+// reviewFile returns the path of the review file.
 func (d Dir) reviewFile() string { return filepath.Join(string(d), "review.json") }
 
 // FeedbackFile returns the path of the feedback file.
@@ -118,6 +120,7 @@ func (d Dir) RemoveReview() error {
 	return errors.Join(remove(d.reviewFile()), remove(d.FeedbackFile()))
 }
 
+// read returns the content of a file, or nil if it does not exist.
 func read(path string) ([]byte, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -137,6 +140,7 @@ func write(path string, data []byte) error {
 	return os.Rename(path+".new", path)
 }
 
+// remove deletes a file if it exists.
 func remove(path string) error {
 	if err := os.Remove(path); !errors.Is(err, fs.ErrNotExist) {
 		return err
